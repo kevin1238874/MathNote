@@ -91,7 +91,10 @@
                         <Button Tag="Segment" Content="╱ Segment" Click="Tool_Click" />
                         <Button Tag="Triangle" Content="△ Triangle" Click="Tool_Click" />
                         <Button Tag="Circle" Content="◯ Circle" Click="Tool_Click" />
+                        <Button Tag="Rectangle" Content="▭ Rect" Click="Tool_Click" />
+                        <Button Tag="Ellipse" Content="Ellipse" Click="Tool_Click" />
                         <Button Tag="Midpoint" Content="Midpoint" Click="Tool_Click" />
+                        <Button Content="Grid" Click="Grid_Click" ToolTip="Toggle page grid" />
                         <Button Content="↶" Click="Undo_Click" ToolTip="Ctrl+Z" />
                         <Button Content="↷" Click="Redo_Click" ToolTip="Ctrl+Y" />
                         <Button Content="−" Click="ZoomOut_Click" />
