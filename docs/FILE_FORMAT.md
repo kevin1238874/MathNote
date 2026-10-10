@@ -1,35 +1,39 @@
-# Version 0.1 .mathnote file structure
+# MathNote .mathnote file format (layout v2)
 
-A `.mathnote` file is a ZIP archive:
+A notebook is a ZIP file with:
 
 ```text
-my-notes.mathnote
+notebook.mathnote
   ├── manifest.json
   └── ink.isf
 ```
 
-Example manifest:
+`ink.isf` is the native Windows Ink binary stream in continuous page-spanning coordinates. All physical notebook pages use the same coordinate system.
+
+Example `manifest.json`:
 
 ```json
 {
   "id": "0a0cc7ea-d12f-4693-9dbb-8b985d1a4fc1",
-  "title": "Parabola",
+  "title": "Geometry",
   "createdUtc": "2026-10-11T00:00:00+00:00",
   "updatedUtc": "2026-10-11T00:00:00+00:00",
-  "showGrid": true,
+  "layoutVersion": 2,
+  "pageCount": 3,
+  "showGrid": false,
+  "points": [
+    { "id": "a5f36c0d-6a0d-47aa-8e39-7f06860108de", "label": "A", "kind": 0,
+      "x": 220, "y": 180, "parents": [] }
+  ],
   "geometry": [
-    {
-      "id": "857ed730-4633-4cb0-aa93-a15e8f3093cc",
-      "kind": 3,
-      "x1": 0, "y1": 0, "x2": 0, "y2": 0,
-      "expression": "x^2",
-      "color": "#2563EB",
-      "thickness": 2.5
-    }
+    { "id": "857ed730-4633-4cb0-aa93-a15e8f3093cc", "kind": 3,
+      "x1": 170, "y1": 300, "x2": 520, "y2": 350,
+      "pointIds": [], "expression": "x^2", "color": "#2563EB",
+      "thickness": 2.5 }
   ]
 }
 ```
 
-Geometry kinds: `0` line segment, `1` rectangle, `2` ellipse, `3` real function.
+Geometry kinds: 0 segment, 1 legacy rectangle, 2 legacy ellipse, 3 embedded function card, 4 triangle, 5 circle. Point kinds: 0 free, 1 dependent midpoint. Geometry shapes refer to the stable IDs in `pointIds`. Two-point midpoint parents are in `parents`.
 
-`ink.isf` is a Windows Ink serialized stroke collection that retains stylus attributes. This is intended as a versioned internal interchange format; future migrations should introduce an explicit `formatVersion` before adding incompatible features.
+Legacy documents without `layoutVersion` are converted once from the old 1600×1000 canvas when first opened. Exported current documents include `layoutVersion=2`.

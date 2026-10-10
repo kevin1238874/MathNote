@@ -1,42 +1,33 @@
-# MathNote architecture and roadmap
+# MathNote architecture
 
-## Architectural principles
-
-- **Offline first:** no backend, no browser/CDN runtime dependency, no login.
-- **Windows native MVP:** .NET 10 WPF and native Windows Ink for pressure-sensitive stylus interactions.
-- **Modular monolith:** presentation -> application -> domain; infrastructure implements the persistence contract.
-- **User-owned notebooks:** `.mathnote` files can be copied/exported/imported independently of the SQLite index.
-- **Extension seams:** future constrained geometry adapter and sync transport stay separate from document format.
-
-## Current dependency flow
+MathNote is a local-first **modular .NET 10 desktop application**. It runs on Windows with WPF and Windows Ink. No service, sync, web host or CDN is required.
 
 ```text
-MathNote.Desktop (WPF UI, note canvas)
-  ├── MathNote.Application -> MathNote.Domain
-  ├── MathNote.Ink (native Ink ISF)
-  ├── MathNote.Math (expression evaluator)
-  ├── MathNote.Infrastructure -> Application + Domain (+ SQLite)
-  └── MathNote.Pdf (JPEG-in-PDF raster snapshot)
+MathNote.Desktop (WPF, continuous paper + geometry event handlers)
+   ├─ MathNote.Application ─> MathNote.Domain (page and geometry model)
+   ├─ MathNote.Ink (Windows native ink serialization)
+   ├─ MathNote.Math (safe expression parsing)
+   ├─ MathNote.Infrastructure ─> SQLite + package ZIP
+   └─ MathNote.Pdf (multiple A4 pages, embedded raster images)
 ```
 
-## How a note is stored
+## Document model
 
-Each note is a ZIP archive with `manifest.json` containing ID/title/time/geometry/grid state and `ink.isf` containing Microsoft Ink serialized strokes. The SQLite `Notes` table is metadata for fast listing and does not hold pen data. Writes use a temporary file followed by replacement; old packages are retained as bounded backups.
+`NoteDocument` owns `pageCount`, a list of named `GeometryPoint` entities and a list of `GeometryItem` entities. Each figure may reference multiple shared points via `PointIds`. **Move a vertex** -> all dependent figures use its new position at render time. Midpoints store `Parents`, not disconnected visual copies, so they recompute after their parents move. Legacy independent coordinate shapes stay compatible.
 
-**Security:** function input runs through a dedicated grammar, not a script engine or C# compilation. Imported ZIPs are read by named entries, not extracted to folders, and entry sizes are bounded.
+A graph is a first-class, independent `GeometryItem` storing expression and position rather than a plot of the whole notebook.
 
-## Development milestones
+The `.mathnote` ZIP contains `manifest.json` and `ink.isf`. `manifest.json` stores all physical pages' metadata and mathematical objects; `ink.isf` contains stroke coordinates across the same scrollable global space.
 
-- **P0 [source implemented]:** desktop shell, local notes, Windows Ink, line/rectangle/ellipse, Cartesian plotting, editable packages, autosave, simple undo/redo, PDF snapshot, packaging scripts.
-- **P1:** richer pen presets, infinite/extendable page, shape selection and manipulation, clipboard integration, robust autosave recovery, multiple sheets per document.
-- **P2:** interactive geometry objects (points, segments, circles, dependent points, measurements), dedicated `IGeometryEngine`, JSXGraph running from locally bundled assets in WebView2 (no CDN), coordinate mapping to Ink.
-- **P3:** LaTeX/math formula objects, PDF background import, export vector content, searchable notebooks and template gallery.
-- **P4:** optional online sync and account adapter. Existing local files and core operation must remain usable without internet.
+## Future geometry engine direction
 
-## Why no WebView2 in P0?
+Separate construction rules, dependency evaluation and cycle detection into a testable `MathNote.Geometry` module. Extend it with segments, lines, rays, circumcircles, intersections, perpendicular/parallel relationships, measurements, transformation matrices and an algebra inspector.
 
-The first milestone uses WPF primitives for geometry and a dedicated `MathNote.Math` parser to keep the app fully self-contained at runtime. Introducing JSXGraph later requires vendoring its JS/CSS source into the installation and defining stable geometry/ink coordinate bridging. An online CDN dependency is explicitly not acceptable.
+An optional future **bundled offline JSXGraph** adapter could provide more complete interaction, but must not require CDN assets or a hosted site. Data ownership remains in the document domain layer.
 
-## Windows packaging
+## Existing limitations
 
-`dotnet publish -c Release -r win-x64 --self-contained true` makes a portable **directory** containing MathNote.exe and dependencies. Inno Setup wraps that complete directory into an installer. It is not necessary to pay for hosting or rent a server for this application.
+- Page width is fixed; zoom is a view transform, not page reflow.
+- Object hit testing for geometry is implemented manually; stylus GUI behavior requires a Windows pen test.
+- Graph plots are sampled `y=f(x)`; implicit curves and constraints are future work.
+- UI automation tests and large file robustness need additional work.
