@@ -19,6 +19,8 @@ public partial class MainWindow
     private Point _dragStart;
     private double _dragX;
     private double _dragY;
+    private double _dragX2;
+    private double _dragY2;
     private Dictionary<Guid, Point> _dragVertexPositions = new();
     private bool _dragChanged;
 
@@ -457,6 +459,7 @@ public partial class MainWindow
                     _selectedItemId = figure.Id;
                     _dragItemId = figure.Id;
                     _dragX = figure.X1; _dragY = figure.Y1;
+                    _dragX2 = figure.X2; _dragY2 = figure.Y2;
                     foreach (Guid id in figure.PointIds)
                     {
                         var v = _document.Points.FirstOrDefault(p => p.Id == id);
@@ -515,15 +518,13 @@ public partial class MainWindow
                         v.Y = System.Math.Clamp(start.Y + delta.Y, 0, Board.Height);
                     }
                 }
-                else
+                else if (figure.PointIds.Count == 0)
                 {
+                    // Legacy v0.1 independent shapes have two absolute endpoints.
                     figure.X1 = _dragX + delta.X;
                     figure.Y1 = _dragY + delta.Y;
-                    figure.X2 += delta.X - (_dragStart.X == location.X ? 0 : 0); // corrected below for legacy
-                    figure.Y2 += delta.Y - (_dragStart.Y == location.Y ? 0 : 0);
-                    _dragStart = location;
-                    _dragX = figure.X1;
-                    _dragY = figure.Y1;
+                    figure.X2 = _dragX2 + delta.X;
+                    figure.Y2 = _dragY2 + delta.Y;
                 }
             }
         }
