@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>MathNote</AssemblyName>
+    <ApplicationIcon></ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MathNote.Domain/MathNote.Domain.csproj" />
+    <ProjectReference Include="../MathNote.Application/MathNote.Application.csproj" />
+    <ProjectReference Include="../MathNote.Ink/MathNote.Ink.csproj" />
+    <ProjectReference Include="../MathNote.Math/MathNote.Math.csproj" />
+    <ProjectReference Include="../MathNote.Infrastructure/MathNote.Infrastructure.csproj" />
+    <ProjectReference Include="../MathNote.Pdf/MathNote.Pdf.csproj" />
+  </ItemGroup>
+</Project>
