@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="src/MathNote.Domain/MathNote.Domain.csproj" />
+  <Project Path="src/MathNote.Application/MathNote.Application.csproj" />
+  <Project Path="src/MathNote.Ink/MathNote.Ink.csproj" />
+  <Project Path="src/MathNote.Math/MathNote.Math.csproj" />
+  <Project Path="src/MathNote.Infrastructure/MathNote.Infrastructure.csproj" />
+  <Project Path="src/MathNote.Pdf/MathNote.Pdf.csproj" />
+  <Project Path="src/MathNote.Desktop/MathNote.Desktop.csproj" />
+  <Project Path="tests/MathNote.SmokeTests/MathNote.SmokeTests.csproj" />
+</Solution>
