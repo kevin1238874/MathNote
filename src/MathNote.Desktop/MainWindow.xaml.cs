@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     private enum ToolMode
     {
         Pen, Highlighter, Eraser, InkSelect, Move, Delete,
-        Point, Segment, Triangle, Circle, Midpoint
+        Point, Segment, Triangle, Circle, Midpoint, Rectangle, Ellipse
     }
 
     private const double PageWidth = 920;
@@ -408,6 +408,14 @@ public partial class MainWindow : Window
         attrs.Height = highlighter ? 16 : 2.8;
         attrs.FitToCurve = true;
         Board.DefaultDrawingAttributes = attrs;
+    }
+
+    private void Grid_Click(object sender, RoutedEventArgs e)
+    {
+        if (_document is null) return;
+        _document.ShowGrid = !_document.ShowGrid;
+        RenderNotebook();
+        RecordChange();
     }
 
     private void Color_Click(object sender, RoutedEventArgs e)
