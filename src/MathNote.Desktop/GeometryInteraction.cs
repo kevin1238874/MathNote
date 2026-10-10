@@ -333,17 +333,7 @@ public partial class MainWindow
         return p.Y % (PageHeight + PageGap) <= PageHeight;
     }
 
-    private string NextPointLabel()
-    {
-        var used = _document!.Points.Select(p => p.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < 5000; i++)
-        {
-            string value = i < 26 ? ((char)('A' + i)).ToString()
-                : $"{(char)('A' + i % 26)}{i / 26}";
-            if (!used.Contains(value)) return value;
-        }
-        return Guid.NewGuid().ToString("N")[..5];
-    }
+    private string NextPointLabel() => GeometryEngine.NextLabel(_document!);
 
     private Guid SnapOrCreatePoint(Point at)
     {
@@ -555,18 +545,7 @@ public partial class MainWindow
 
     private void RemovePointWithDependents(Guid id)
     {
-        if (_document is null) return;
-        var removed = new HashSet<Guid> { id };
-        bool changed;
-        do
-        {
-            int count = removed.Count;
-            foreach (var p in _document.Points)
-                if (p.Parents.Any(removed.Contains)) removed.Add(p.Id);
-            changed = count != removed.Count;
-        } while (changed);
-        _document.Points.RemoveAll(p => removed.Contains(p.Id));
-        _document.Geometry.RemoveAll(g => g.PointIds.Any(removed.Contains));
+        if (_document is null || !GeometryEngine.DeletePoint(_document, id)) return;
         _selectedPointId = null;
         _selectedItemId = null;
         _pendingPoints.Clear();
