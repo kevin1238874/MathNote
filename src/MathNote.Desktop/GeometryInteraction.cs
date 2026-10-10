@@ -102,22 +102,22 @@ public partial class MainWindow
         }, 0, 0);
     }
 
-    private Point PositionOf(GeometryPoint vertex, int depth = 0)
+    private Point PositionOf(GeometryPoint vertex)
     {
-        if (_document is null || vertex.Kind != GeometryPointKind.Midpoint ||
-            depth > 8 || vertex.Parents.Count != 2)
-            return new Point(vertex.X, vertex.Y);
-        var first = _document.Points.FirstOrDefault(p => p.Id == vertex.Parents[0]);
-        var second = _document.Points.FirstOrDefault(p => p.Id == vertex.Parents[1]);
-        if (first is null || second is null) return new Point(vertex.X, vertex.Y);
-        Point a = PositionOf(first, depth + 1), b = PositionOf(second, depth + 1);
-        return new Point((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+        if (_document is null) return new Point(vertex.X, vertex.Y);
+        try
+        {
+            var (x, y) = GeometryEngine.Resolve(_document, vertex.Id);
+            return new Point(x, y);
+        }
+        catch (ArgumentException) { return new Point(vertex.X, vertex.Y); }
+        catch (InvalidDataException) { return new Point(vertex.X, vertex.Y); }
     }
 
     private Point? PositionOf(Guid id)
     {
-        var p = _document?.Points.FirstOrDefault(q => q.Id == id);
-        return p is null ? null : PositionOf(p);
+        var vertex = _document?.Points.FirstOrDefault(p => p.Id == id);
+        return vertex is null ? null : PositionOf(vertex);
     }
 
     private List<Point> ItemPoints(GeometryItem item)
