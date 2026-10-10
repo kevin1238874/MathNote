@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Ink;
 
 namespace MathNote.Ink;
