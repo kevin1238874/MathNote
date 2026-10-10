@@ -7,6 +7,7 @@ public sealed class NoteDocument
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
     // One continuous vertical notebook made of A4-proportioned physical pages.
+    public int LayoutVersion { get; set; } // Missing in v0.1 => 0; v0.2 => 2.
     public int PageCount { get; set; } = 1;
     public bool ShowGrid { get; set; } = false;
     public List<GeometryPoint> Points { get; set; } = new();

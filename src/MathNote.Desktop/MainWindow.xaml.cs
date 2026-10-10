@@ -96,7 +96,38 @@ public partial class MainWindow : Window
             foreach (var item in _document.Geometry) item.PointIds ??= new List<Guid>();
             foreach (var point in _document.Points) point.Parents ??= new List<Guid>();
             TitleBox.Text = _document.Title;
-            SetStrokes(InkBinarySerializer.Deserialize(package.InkData));
+            var strokes = InkBinarySerializer.Deserialize(package.InkData);
+            bool migrated = _document.LayoutVersion == 0;
+            if (migrated)
+            {
+                // v0.1 used a 1600x1000 free canvas; scale its ink and geometry
+                // into the first 920px-wide paper sheet. Preserve stroke metadata.
+                var transform = new Matrix(0.55, 0, 0, 0.55, 16, 36);
+                strokes.Transform(transform, true);
+                foreach (var figure in _document.Geometry)
+                {
+                    if (figure.Kind == GeometryKind.Function)
+                    {
+                        // Old graphs were drawn across the entire viewport;
+                        // convert each into an independent, editable graph card.
+                        figure.X1 = 170;
+                        figure.Y1 = 140;
+                        figure.X2 = 520;
+                        figure.Y2 = 350;
+                    }
+                    else
+                    {
+                        figure.X1 = figure.X1 * 0.55 + 16;
+                        figure.Y1 = figure.Y1 * 0.55 + 36;
+                        figure.X2 = figure.X2 * 0.55 + 16;
+                        figure.Y2 = figure.Y2 * 0.55 + 36;
+                    }
+                }
+                _document.LayoutVersion = 2;
+                _document.ShowGrid = false;
+                _document.PageCount = 1;
+            }
+            SetStrokes(strokes);
             _selectedPointId = null;
             _selectedItemId = null;
             _pendingPoints.Clear();
@@ -104,10 +135,13 @@ public partial class MainWindow : Window
             _undo.Clear();
             _redo.Clear();
             _lastSnapshot = Capture();
-            _dirty = false;
+            _dirty = migrated;
+            if (migrated) _revision++;
             SetTool(ToolMode.Pen);
             BoardScroller.ScrollToVerticalOffset(0);
-            _viewModel.StatusText = "Page 1 • scroll down for the next page • offline autosave";
+            _viewModel.StatusText = migrated
+                ? "Legacy v0.1 notebook migrated to page 1 • save is pending"
+                : "Page 1 • scroll down for the next page • offline autosave";
         }
         finally { _restoring = false; }
     }
