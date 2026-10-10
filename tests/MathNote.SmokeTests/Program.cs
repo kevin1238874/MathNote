@@ -23,4 +23,32 @@ try
     throw new Exception("Invalid expression was accepted.");
 }
 catch (FormatException) { }
+
+var notebook = new NoteDocument { LayoutVersion = 2, PageCount = 3 };
+var a = new GeometryPoint { Label = "A", X = 10, Y = 20 };
+var b = new GeometryPoint { Label = "B", X = 30, Y = 40 };
+var m = new GeometryPoint
+{
+    Label = "M", Kind = GeometryPointKind.Midpoint, Parents = new() { a.Id, b.Id }
+};
+notebook.Points.AddRange(new[] { a, b, m });
+notebook.Geometry.Add(new GeometryItem
+{
+    Kind = GeometryKind.Triangle, PointIds = new() { a.Id, b.Id, m.Id }
+});
+var middle = GeometryEngine.Resolve(notebook, m.Id);
+Equal(20, middle.X);
+Equal(30, middle.Y);
+a.X = 50;
+middle = GeometryEngine.Resolve(notebook, m.Id);
+Equal(40, middle.X);
+Equal(30, middle.Y);
+if (GeometryEngine.NextLabel(notebook) != "C")
+    throw new Exception("Incorrect auto label.");
+if (!GeometryEngine.DeletePoint(notebook, a.Id) ||
+    notebook.Points.Count != 1 || notebook.Points[0].Id != b.Id ||
+    notebook.Geometry.Count != 0)
+    throw new Exception("Dependent objects were not removed on point deletion.");
+if (notebook.PageCount != 3 || notebook.LayoutVersion != 2)
+    throw new Exception("Notebook metadata was changed.");
 Console.WriteLine("All MathNote smoke tests passed.");
