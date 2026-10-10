@@ -26,7 +26,9 @@ public partial class MainWindow : Window
     private enum ToolMode
     {
         Pen, Highlighter, Eraser, InkSelect, Move, Delete,
-        Point, Segment, Triangle, Circle, Midpoint, Rectangle, Ellipse
+        Point, Segment, Line, Ray, Parallel, Perpendicular, Intersect,
+        Polygon, Triangle, Circle, CircleThreePoints,
+        Midpoint, Rectangle, Ellipse
     }
 
     private const double PageWidth = 920;
@@ -54,7 +56,7 @@ public partial class MainWindow : Window
 
     private sealed record CanvasSnapshot(
         byte[] Ink, List<GeometryPoint> Points, List<GeometryItem> Geometry,
-        int PageCount, bool ShowGrid);
+        int PageCount, PaperStyle PaperStyle);
 
     public MainWindow()
     {
@@ -93,11 +95,32 @@ public partial class MainWindow : Window
             _document.Points ??= new List<GeometryPoint>();
             _document.Geometry ??= new List<GeometryItem>();
             _document.PageCount = System.Math.Clamp(_document.PageCount, 1, MaximumPages);
-            foreach (var item in _document.Geometry) item.PointIds ??= new List<Guid>();
-            foreach (var point in _document.Points) point.Parents ??= new List<Guid>();
+            foreach (var item in _document.Geometry)
+            {
+                item.PointIds ??= new List<Guid>();
+                item.Name ??= "";
+                item.Color = string.IsNullOrWhiteSpace(item.Color) ? "#2563EB" : item.Color;
+                item.FillColor = string.IsNullOrWhiteSpace(item.FillColor) ? item.Color : item.FillColor;
+                item.Opacity = System.Math.Clamp(item.Opacity <= 0 ? 1 : item.Opacity, 0.1, 1);
+                item.Thickness = System.Math.Clamp(item.Thickness <= 0 ? 2.5 : item.Thickness, 1, 8);
+            }
+            foreach (var point in _document.Points)
+            {
+                point.Parents ??= new List<Guid>();
+                point.Color = string.IsNullOrWhiteSpace(point.Color) ? "#2563EB" : point.Color;
+                point.Opacity = System.Math.Clamp(point.Opacity <= 0 ? 1 : point.Opacity, 0.1, 1);
+                point.Size = System.Math.Clamp(point.Size <= 0 ? 10 : point.Size, 6, 18);
+            }
             TitleBox.Text = _document.Title;
             var strokes = InkBinarySerializer.Deserialize(package.InkData);
             bool migrated = _document.LayoutVersion == 0;
+            bool paperMigrated = _document.PaperStyleVersion < 2;
+            if (paperMigrated)
+            {
+                _document.PaperStyleVersion = 2;
+                _document.PaperStyle = PaperStyle.Ruled;
+                _document.ShowGrid = true;
+            }
             if (migrated)
             {
                 // v0.1 used a 1600x1000 free canvas; scale its ink and geometry
@@ -124,19 +147,22 @@ public partial class MainWindow : Window
                     }
                 }
                 _document.LayoutVersion = 2;
-                _document.ShowGrid = false;
+                _document.PaperStyleVersion = 2;
+                _document.PaperStyle = PaperStyle.Ruled;
+                _document.ShowGrid = true;
                 _document.PageCount = 1;
             }
             SetStrokes(strokes);
             _selectedPointId = null;
             _selectedItemId = null;
             _pendingPoints.Clear();
+            _pendingItems.Clear();
             RenderNotebook();
             _undo.Clear();
             _redo.Clear();
             _lastSnapshot = Capture();
-            _dirty = migrated;
-            if (migrated) _revision++;
+            _dirty = migrated || paperMigrated;
+            if (_dirty) _revision++;
             SetTool(ToolMode.Pen);
             BoardScroller.ScrollToVerticalOffset(0);
             _viewModel.StatusText = migrated
@@ -158,7 +184,7 @@ public partial class MainWindow : Window
         _document?.Points.Select(x => x.Copy()).ToList() ?? new(),
         _document?.Geometry.Select(x => x.Copy()).ToList() ?? new(),
         _document?.PageCount ?? 1,
-        _document?.ShowGrid ?? false);
+        _document?.PaperStyle ?? PaperStyle.Plain);
 
     private void Apply(CanvasSnapshot snapshot)
     {
@@ -170,8 +196,10 @@ public partial class MainWindow : Window
             _document.Points = snapshot.Points.Select(p => p.Copy()).ToList();
             _document.Geometry = snapshot.Geometry.Select(g => g.Copy()).ToList();
             _document.PageCount = snapshot.PageCount;
-            _document.ShowGrid = snapshot.ShowGrid;
+            _document.PaperStyle = snapshot.PaperStyle;
+            _document.ShowGrid = snapshot.PaperStyle != PaperStyle.Plain;
             _pendingPoints.Clear();
+            _pendingItems.Clear();
             _selectedItemId = null;
             _selectedPointId = null;
             RenderNotebook();
@@ -368,14 +396,40 @@ public partial class MainWindow : Window
 
     private void Tool_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string name } && Enum.TryParse<ToolMode>(name, out var tool))
+        if (sender is FrameworkElement { Tag: string name } && Enum.TryParse<ToolMode>(name, out var tool))
             SetTool(tool);
+    }
+
+    private void ToolGroup_MouseEnter(object sender, MouseEventArgs e) => OpenGroupMenu(sender);
+
+    private void ToolGroup_Click(object sender, RoutedEventArgs e) => OpenGroupMenu(sender);
+
+    private static void OpenGroupMenu(object sender)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button) return;
+        if (menu.IsOpen) return;
+        button.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (menu.IsOpen) return;
+            menu.PlacementTarget = button;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        });
+    }
+
+    private bool _sidebarVisible = true;
+
+    private void SidebarToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _sidebarVisible = !_sidebarVisible;
+        SidebarColumn.Width = _sidebarVisible ? new GridLength(228) : new GridLength(0);
     }
 
     private void SetTool(ToolMode tool)
     {
         _tool = tool;
         _pendingPoints.Clear();
+        _pendingItems.Clear();
         Board.EditingMode = tool switch
         {
             ToolMode.Pen or ToolMode.Highlighter => InkCanvasEditingMode.Ink,
@@ -386,16 +440,39 @@ public partial class MainWindow : Window
         Board.Cursor = tool is ToolMode.Pen or ToolMode.Highlighter ? Cursors.Pen :
                        tool is ToolMode.Eraser ? Cursors.Cross : Cursors.Arrow;
         ApplyInkStyle();
+        UpdateToolGroupState();
         if (_document is not null)
             _viewModel.StatusText = tool switch
             {
-                ToolMode.Move => "Move: drag a named point or graph; click to select; Delete removes selection",
-                ToolMode.Delete => "Delete: click a point, figure or graph (linked geometry is also removed)",
+                ToolMode.Move => "Move: drag a named point or figure; click to select",
+                ToolMode.Delete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.Triangle => "Triangle: click three vertices (existing points snap)",
+                ToolMode.Polygon => "Polygon: click vertices, then click the first point again to close",
                 ToolMode.Circle => "Circle: select center, then a point on the circumference",
-                ToolMode.Midpoint => "Midpoint: select two endpoints",
+                ToolMode.CircleThreePoints => "Circle through 3 points: select three non-collinear points",
+                ToolMode.Midpoint => "Center: click two points, a polygon, or a circle",
+                ToolMode.Line => "Line: select two points; the line extends across the page",
+                ToolMode.Ray => "Ray: select its endpoint, then a point that sets the direction",
+                ToolMode.Intersect => "Intersection: select two lines, rays or segments",
+                ToolMode.Parallel => "Parallel: select a line, then a point",
+                ToolMode.Perpendicular => "Perpendicular: select a line, then a point",
                 _ => $"Tool: {tool}"
             };
+    }
+
+    private void UpdateToolGroupState()
+    {
+        var active = (Brush)new SolidColorBrush(Color.FromRgb(219, 234, 254));
+        var idle = Brushes.White;
+        SelectGroupButton.Background = _tool is ToolMode.Move or ToolMode.Delete ? active : idle;
+        InkGroupButton.Background = _tool is ToolMode.Pen or ToolMode.Highlighter or
+            ToolMode.Eraser or ToolMode.InkSelect ? active : idle;
+        PointGroupButton.Background = _tool is ToolMode.Point or ToolMode.Midpoint or ToolMode.Intersect ? active : idle;
+        LineGroupButton.Background = _tool is ToolMode.Segment or ToolMode.Line or ToolMode.Ray or
+            ToolMode.Parallel or ToolMode.Perpendicular ? active : idle;
+        ShapeGroupButton.Background = _tool is ToolMode.Polygon or ToolMode.Triangle or
+            ToolMode.Circle or ToolMode.CircleThreePoints or ToolMode.Rectangle or
+            ToolMode.Ellipse ? active : idle;
     }
 
     private void ApplyInkStyle()
@@ -410,12 +487,16 @@ public partial class MainWindow : Window
         Board.DefaultDrawingAttributes = attrs;
     }
 
-    private void Grid_Click(object sender, RoutedEventArgs e)
+    private void PaperStyle_Click(object sender, RoutedEventArgs e)
     {
-        if (_document is null) return;
-        _document.ShowGrid = !_document.ShowGrid;
+        if (_document is null || sender is not FrameworkElement { Tag: string name } ||
+            !Enum.TryParse<PaperStyle>(name, out var style)) return;
+        _document.PaperStyle = style;
+        _document.PaperStyleVersion = 2;
+        _document.ShowGrid = style != PaperStyle.Plain;
         RenderNotebook();
         RecordChange();
+        _viewModel.StatusText = $"Paper: {style}";
     }
 
     private void Color_Click(object sender, RoutedEventArgs e)
@@ -478,6 +559,7 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape)
         {
             _pendingPoints.Clear();
+            _pendingItems.Clear();
             _selectedItemId = null;
             _selectedPointId = null;
             RenderNotebook();

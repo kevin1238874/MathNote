@@ -1,6 +1,6 @@
 # MathNote
 
-A **Windows-first, offline, continuous math notebook**. Open the app directly into a sheet of paper, write with a mouse/pen, and scroll down to create the next page. Insert editable graph cards or construct named, connected geometry on the paper.
+A **Windows-first, offline, continuous math notebook**. Open the app directly into ruled paper, write with a mouse/pen, scroll down to create the next page, or construct named, connected geometry on the paper.
 
 ## v0.2 features
 
@@ -15,24 +15,22 @@ A **Windows-first, offline, continuous math notebook**. Open the app directly in
 - Existing v0.1 notebooks are converted to the new first-page coordinate space on first open.
 
 ### Constructed geometry (native offline WPF)
-Select tools from the toolbar:
-- **Point:** click the page to create A, B, C, ... automatically. In **Move figures**, click a point, enter a new name in the *Point name* box and press **Rename**.
+Tools are grouped into hover menus inspired by GeoGebra's point, line and shape toolboxes:
+- **Point:** click the page to create A, B, C, ... automatically.
 - **Segment:** click two points (or blank spots to create them).
-- **Triangle:** click three points; triangle edges share their named vertices.
-- **Circle:** click its center point, then a point on its circumference.
-- **Midpoint:** click any two different points; the generated midpoint depends on its parents.
-- **Move figures:** drag any free vertex to update all connected segments, triangles, circles and midpoints automatically. Drag inside a function card to reposition it. Click a figure to select it.
-- **Delete figure:** click the shape/point/card to remove it. Alternatively select with **Move figures** and press **Delete**. Deleting a point removes linked shapes and dependent points. It does *not* erase handwriting.
+- **Line / Ray:** click two points. A line extends in both directions across the current page; a ray starts at the first point and follows the direction of the second.
+- **Intersect / Parallel / Perpendicular:** create dynamic points and lines that recompute from their source objects.
+- **Polygon:** click any number of vertices, then click the first point again to close one selectable polygon object. A triangle is simply a three-vertex polygon.
+- **Circle:** create one from a center and boundary point, or from three non-collinear points.
+- **Center / midpoint:** click two points or a segment for a midpoint, a polygon for its centroid, or a circle to select its center.
+- **Move figures:** drag any free vertex to update connected geometry. Drag inside a polygon to translate its complete dependency graph rigidly. Click without dragging to open the local object menu for label visibility, rename, color, opacity, size and deletion.
+- **Delete figure:** click a shape or point to remove it. Alternatively select with **Move figures** and press **Delete**. Deleting a point removes linked shapes and dependent points. It does *not* erase handwriting.
 - **Esc** cancels an unfinished construction or clears selection.
 
 **Important:** This is a working subset of a dynamic geometry system, **not the complete GeoGebra toolset**. Intersections, perpendicular/parallel constraints, dynamic measurements, rotations, algebra view and advanced constructions are not implemented yet.
 
 ### Function graph cards
-- Type `sin(x)`, `x^2-3*x`, `sqrt(abs(x))` or `log(x)` in the `Graph y =` input.
-- Click **+ Insert graph**. The result is a standalone **graph card embedded in the paper**, rather than an axis system covering the notebook.
-- Select **Move figures** and drag the graph card.
-- To change a card's function: click the card in **Move figures**, edit `Graph y =` and click **Edit selected graph**.
-- To remove it: choose **Delete figure** and click the card, or select it and press **Delete**.
+Graph authoring and rendering are temporarily disabled while the notebook-first UI is refined. Existing graph-card data remains in saved notebooks and is not deleted, so the feature can be restored without a file-format migration.
 
 ## Run from source on Windows
 
@@ -74,7 +72,7 @@ There is no backend, account or CDN. Export a `.mathnote` file to back up or mov
 | `MathNote.Math` | Safe real function expression evaluator |
 | `MathNote.Infrastructure` | Local SQLite, ZIP packages and backups |
 | `MathNote.Pdf` | Paginated standalone PDF writer |
-| `MathNote.Desktop` | WPF notebook, dynamic figure interactions and graph cards |
+| `MathNote.Desktop` | WPF notebook and dynamic figure interactions |
 
 Read [Notebook interaction guide](docs/NOTEBOOK_V2.md) and [architecture](docs/ARCHITECTURE.md).
 
@@ -83,5 +81,5 @@ Read [Notebook interaction guide](docs/NOTEBOOK_V2.md) and [architecture](docs/A
 - The drawing system is a continuous global ink coordinate space with fixed A4-like page separators. It does not yet support moving pages or reflowing ink.
 - The point/figure interaction engine is the first native implementation and is not a full clone of GeoGebra.
 - Undo/redo covers strokes and geometry, not title edits. No online sync.
-- Graph cards use fixed chart dimensions; plotting currently supports explicit real functions `y=f(x)`.
+- Graph-card data is preserved for compatibility, but graph authoring and rendering are temporarily disabled.
 - Windows CI verifies builds and smoke tests, but automated GUI/stylus integration testing remains to be added.

@@ -16,20 +16,24 @@ Page implementation: 920 × 1300 drawing units, 24 units gap, maximum 80 pages. 
 |---|---|---|
 | Point | 1 | Independent named point |
 | Segment | 2 | Segment bound to IDs of endpoints |
-| Triangle | 3 | Closed triangle bound to three named points |
-| Circle | 2 | Radius computed from center and boundary vertex |
-| Midpoint | 2 | Dependent point recomputed from two source vertices |
-| Move figures | click/drag | Select or reposition vertices, linked shapes or graph cards |
-| Delete figure | click | Delete selected point, shape or graph |
+| Line | 2 | Infinite line through two points, clipped to the physical page |
+| Ray | 2 | Ray from the first point through the second, clipped to the physical page |
+| Intersection | 2 objects | Dynamic intersection of two lines, rays or segments |
+| Parallel / perpendicular | line + point | Dynamic line through a point using a source line's direction |
+| Polygon | 3+ | Click vertices, then click the first vertex again to close one polygon object |
+| Circle | 2 or 3 | Center + boundary point, or circumcircle through three points |
+| Center / midpoint | object or 2 points | Segment midpoint, polygon centroid, or circle center |
+| Move figures | click/drag | Select or reposition vertices and linked shapes |
+| Delete figure | click | Delete selected point or shape |
 | Ink eraser | drag | Delete handwriting only |
 
-Drawing tools snap to existing points within 17 drawing units. Different shapes may share the same vertex. Deleting a point removes every figure using that point and any descendants (for example, a midpoint computed from that point). The original point labels are editable; duplicates are prevented.
+Drawing tools snap to existing points within 17 drawing units. Different shapes may share the same vertex. Deleting a point removes every figure using that point and any descendants. Midpoints, polygon centroids, intersections, parallel/perpendicular helpers and three-point circle centers recompute when their parents move. A Move-tool click opens a local context menu for label visibility, name, color, opacity, point size or line width. Non-point labels are hidden by default.
+
+Paper styles are plain, ruled and square grid. The chosen style is persisted per notebook.
 
 ## Graph cards
 
-An explicit expression is compiled with the safe `MathNote.Math.ExpressionEvaluator` and plotted on its own 520×350 coordinate-system card. The card is an ordinary `GeometryItem` with `Kind=Function`, `X1/Y1` position, `X2/Y2` size, and `Expression` string.
-
-Graph cards are movable, individually selectable, editable via the function input, and deletable. They are not the notebook background.
+Graph-card data remains compatible in the domain and file format, but graph authoring, rendering and interaction are temporarily disabled in the notebook UI. Existing `Kind=Function` items are preserved when a note is saved.
 
 ## Backward compatibility
 

@@ -19,6 +19,8 @@ Example `manifest.json`:
   "createdUtc": "2026-10-11T00:00:00+00:00",
   "updatedUtc": "2026-10-11T00:00:00+00:00",
   "layoutVersion": 2,
+  "paperStyleVersion": 2,
+  "paperStyle": 1,
   "pageCount": 3,
   "showGrid": false,
   "points": [
@@ -34,6 +36,8 @@ Example `manifest.json`:
 }
 ```
 
-Geometry kinds: 0 segment, 1 legacy rectangle, 2 legacy ellipse, 3 embedded function card, 4 triangle, 5 circle. Point kinds: 0 free, 1 dependent midpoint. Geometry shapes refer to the stable IDs in `pointIds`. Two-point midpoint parents are in `parents`.
+Geometry kinds: 0 segment, 1 rectangle, 2 ellipse, 3 preserved function card, 4 legacy triangle, 5 circle, 6 line, 7 ray and 8 polygon. Point kinds: 0 free, 1 midpoint, 2 polygon centroid, 3 circumcenter, 4 line intersection, 5 parallel helper and 6 perpendicular helper. Geometry shapes refer to stable IDs in `pointIds`; dependent point sources are stored in `parents`. Points and geometry also persist color, opacity, size/thickness and `showLabel`.
 
 Legacy documents without `layoutVersion` are converted once from the old 1600×1000 canvas when first opened. Exported current documents include `layoutVersion=2`.
+
+Documents with `paperStyleVersion` below 2 are migrated once to the ruled-paper default. Version 2 stores `paperStyle`: 0 plain, 1 ruled or 2 square grid.

@@ -12,7 +12,14 @@ public sealed class NoteService(INoteStore store)
 
     public async Task<NotePackage> CreateAsync(CancellationToken ct = default)
     {
-        var document = new NoteDocument { Title = "New note", LayoutVersion = 2 };
+        var document = new NoteDocument
+        {
+            Title = "New note",
+            LayoutVersion = 2,
+            PaperStyleVersion = 2,
+            PaperStyle = PaperStyle.Ruled,
+            ShowGrid = true
+        };
         var package = new NotePackage(document, []);
         await store.SaveAsync(package, ct);
         return package;

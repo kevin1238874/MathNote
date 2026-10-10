@@ -13,9 +13,9 @@ MathNote.Desktop (WPF, continuous paper + geometry event handlers)
 
 ## Document model
 
-`NoteDocument` owns `pageCount`, a list of named `GeometryPoint` entities and a list of `GeometryItem` entities. Each figure may reference multiple shared points via `PointIds`. **Move a vertex** -> all dependent figures use its new position at render time. Midpoints store `Parents`, not disconnected visual copies, so they recompute after their parents move. Legacy independent coordinate shapes stay compatible.
+`NoteDocument` owns `pageCount`, paper style, a list of named `GeometryPoint` entities and a list of `GeometryItem` entities. Each figure may reference multiple shared points via `PointIds`. **Move a vertex** -> all dependent figures use its new position at render time. Midpoints, polygon centroids and circumcenters store `Parents`, not disconnected visual copies, so they recompute after their parents move. Legacy independent coordinate shapes stay compatible.
 
-A graph is a first-class, independent `GeometryItem` storing expression and position rather than a plot of the whole notebook.
+A graph remains a first-class, independent `GeometryItem` for file compatibility. Its authoring, rendering and interaction are temporarily disabled in the current notebook UI.
 
 The `.mathnote` ZIP contains `manifest.json` and `ink.isf`. `manifest.json` stores all physical pages' metadata and mathematical objects; `ink.isf` contains stroke coordinates across the same scrollable global space.
 
@@ -29,5 +29,5 @@ An optional future **bundled offline JSXGraph** adapter could provide more compl
 
 - Page width is fixed; zoom is a view transform, not page reflow.
 - Object hit testing for geometry is implemented manually; stylus GUI behavior requires a Windows pen test.
-- Graph plots are sampled `y=f(x)`; implicit curves and constraints are future work.
+- Graph authoring is currently paused; preserved graph items can be restored in a later UI iteration.
 - UI automation tests and large file robustness need additional work.
