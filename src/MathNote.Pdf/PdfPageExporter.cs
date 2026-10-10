@@ -1,75 +1,73 @@
-using System.IO;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace MathNote.Pdf;
 
-/// <summary>Writes an offline one-page PDF with a JPEG snapshot of the entire note canvas.</summary>
+/// <summary>Offline, paginated JPEG-backed PDF writer (one actual PDF page per note page).</summary>
 public static class PdfPageExporter
 {
-    public static void Export(BitmapSource bitmap, string filePath)
+    public static void Export(BitmapSource bitmap, string filePath) => ExportPages(new[] { bitmap }, filePath);
+
+    public static void ExportPages(IReadOnlyList<BitmapSource> pages, string filePath)
     {
-        ArgumentNullException.ThrowIfNull(bitmap);
-        var source = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0);
-        var jpeg = new JpegBitmapEncoder { QualityLevel = 90 };
-        jpeg.Frames.Add(BitmapFrame.Create(source));
-        using var imageBuffer = new MemoryStream();
-        jpeg.Save(imageBuffer);
-        byte[] imageBytes = imageBuffer.ToArray();
+        if (pages.Count == 0) throw new ArgumentException("At least one page is required.");
+        if (pages.Count > 500) throw new ArgumentOutOfRangeException(nameof(pages));
 
-        const double pageWidth = 842; // A4 landscape in points
-        const double pageHeight = 595;
-        const double margin = 24;
-        double factor = System.Math.Min((pageWidth - 2 * margin) / bitmap.PixelWidth,
-            (pageHeight - 2 * margin) / bitmap.PixelHeight);
-        double width = bitmap.PixelWidth * factor;
-        double height = bitmap.PixelHeight * factor;
-        double left = (pageWidth - width) / 2;
-        double bottom = (pageHeight - height) / 2;
-        string N(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
-        byte[] commands = Encoding.ASCII.GetBytes(
-            $"q {N(width)} 0 0 {N(height)} {N(left)} {N(bottom)} cm /Im0 Do Q\n");
+        var images = new List<(byte[] Data, int Width, int Height)>();
+        foreach (var bitmap in pages)
+        {
+            var bgr = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0);
+            var jpeg = new JpegBitmapEncoder { QualityLevel = 90 };
+            jpeg.Frames.Add(BitmapFrame.Create(bgr));
+            using var memory = new MemoryStream();
+            jpeg.Save(memory);
+            images.Add((memory.ToArray(), bitmap.PixelWidth, bitmap.PixelHeight));
+        }
 
+        const double pw = 595.28, ph = 841.89; // A4 portrait
+        static string N(double n) => n.ToString("0.###", CultureInfo.InvariantCulture);
         using var output = new FileStream(filePath, FileMode.Create, FileAccess.Write);
-        long[] offsets = new long[6];
-        void Write(string value)
-        {
-            var bytes = Encoding.ASCII.GetBytes(value);
-            output.Write(bytes);
-        }
-        void Begin(int number)
-        {
-            offsets[number] = output.Position;
-            Write($"{number} 0 obj\n");
-        }
+        int objectCount = 2 + 3 * images.Count;
+        long[] offsets = new long[objectCount + 1];
+        void Write(string s) { var b = Encoding.ASCII.GetBytes(s); output.Write(b); }
+        void Begin(int n) { offsets[n] = output.Position; Write($"{n} 0 obj\n"); }
         void End() => Write("\nendobj\n");
 
         Write("%PDF-1.4\n");
         Begin(1); Write("<< /Type /Catalog /Pages 2 0 R >>"); End();
-        Begin(2); Write("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"); End();
-        Begin(3);
-        Write($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(pageWidth)} {N(pageHeight)}] ");
-        Write("/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>");
-        End();
-        Begin(4);
-        Write($"<< /Type /XObject /Subtype /Image /Width {bitmap.PixelWidth} ");
-        Write($"/Height {bitmap.PixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 ");
-        Write($"/Filter /DCTDecode /Length {imageBytes.Length} >>\nstream\n");
-        output.Write(imageBytes);
-        Write("\nendstream");
-        End();
-        Begin(5);
-        Write($"<< /Length {commands.Length} >>\nstream\n");
-        output.Write(commands);
-        Write("endstream");
-        End();
+        Begin(2);
+        Write($"<< /Type /Pages /Count {images.Count} /Kids [");
+        for (int p = 0; p < images.Count; p++) Write($"{3 + 3 * p} 0 R ");
+        Write("] >>"); End();
 
-        long crossReference = output.Position;
-        Write("xref\n0 6\n0000000000 65535 f \n");
-        for (int i = 1; i <= 5; i++)
-            Write($"{offsets[i]:D10} 00000 n \n");
-        Write($"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{crossReference}\n%%EOF\n");
+        for (int i = 0; i < images.Count; i++)
+        {
+            int pageObj = 3 + 3 * i, imageObj = pageObj + 1, contentObj = pageObj + 2;
+            var img = images[i];
+            Begin(pageObj);
+            Write($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(pw)} {N(ph)}] ");
+            Write($"/Resources << /XObject << /Im0 {imageObj} 0 R >> >> /Contents {contentObj} 0 R >>");
+            End();
+
+            Begin(imageObj);
+            Write($"<< /Type /XObject /Subtype /Image /Width {img.Width} /Height {img.Height} ");
+            Write($"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {img.Data.Length} >>\nstream\n");
+            output.Write(img.Data);
+            Write("\nendstream"); End();
+
+            byte[] command = Encoding.ASCII.GetBytes($"q {N(pw)} 0 0 {N(ph)} 0 0 cm /Im0 Do Q\n");
+            Begin(contentObj);
+            Write($"<< /Length {command.Length} >>\nstream\n");
+            output.Write(command);
+            Write("endstream"); End();
+        }
+
+        long xref = output.Position;
+        Write($"xref\n0 {objectCount + 1}\n0000000000 65535 f \n");
+        for (int i = 1; i <= objectCount; i++) Write($"{offsets[i]:D10} 00000 n \n");
+        Write($"trailer\n<< /Size {objectCount + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
     }
 }
