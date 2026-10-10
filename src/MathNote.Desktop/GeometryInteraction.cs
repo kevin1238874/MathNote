@@ -157,6 +157,21 @@ public partial class MainWindow
             }, 0, 0);
             return;
         }
+        if (item.Kind is GeometryKind.Rectangle or GeometryKind.Ellipse && vertices.Count == 2)
+        {
+            double left = System.Math.Min(vertices[0].X, vertices[1].X);
+            double top = System.Math.Min(vertices[0].Y, vertices[1].Y);
+            double width = System.Math.Max(1, System.Math.Abs(vertices[0].X - vertices[1].X));
+            double height = System.Math.Max(1, System.Math.Abs(vertices[0].Y - vertices[1].Y));
+            Shape shape = item.Kind == GeometryKind.Rectangle ? new Rectangle() : new Ellipse();
+            shape.Width = width;
+            shape.Height = height;
+            shape.Stroke = lineBrush;
+            shape.StrokeThickness = strokeWidth;
+            shape.Fill = Brushes.Transparent;
+            AddCanvasChild(shape, left, top);
+            return;
+        }
         if (item.Kind == GeometryKind.Circle && vertices.Count == 2)
         {
             double radius = (vertices[1] - vertices[0]).Length;
@@ -315,10 +330,15 @@ public partial class MainWindow
             if (item.Kind == GeometryKind.Circle && pts.Count == 2 &&
                 System.Math.Abs((pts[1] - pts[0]).Length - (position - pts[0]).Length) < 12)
                 return item;
-            if (pts.Count == 0 && item.Kind is GeometryKind.Rectangle or GeometryKind.Ellipse or GeometryKind.Segment)
+            if ((pts.Count == 0 || pts.Count == 2) &&
+                item.Kind is GeometryKind.Rectangle or GeometryKind.Ellipse or GeometryKind.Segment)
             {
-                double left = System.Math.Min(item.X1, item.X2), right = System.Math.Max(item.X1, item.X2);
-                double top = System.Math.Min(item.Y1, item.Y2), bottom = System.Math.Max(item.Y1, item.Y2);
+                double x1 = pts.Count == 2 ? pts[0].X : item.X1;
+                double y1 = pts.Count == 2 ? pts[0].Y : item.Y1;
+                double x2 = pts.Count == 2 ? pts[1].X : item.X2;
+                double y2 = pts.Count == 2 ? pts[1].Y : item.Y2;
+                double left = System.Math.Min(x1, x2), right = System.Math.Max(x1, x2);
+                double top = System.Math.Min(y1, y2), bottom = System.Math.Max(y1, y2);
                 if (position.X >= left - 10 && position.X <= right + 10 &&
                     position.Y >= top - 10 && position.Y <= bottom + 10) return item;
             }
@@ -390,6 +410,8 @@ public partial class MainWindow
                 {
                     ToolMode.Triangle => GeometryKind.Triangle,
                     ToolMode.Circle => GeometryKind.Circle,
+                    ToolMode.Rectangle => GeometryKind.Rectangle,
+                    ToolMode.Ellipse => GeometryKind.Ellipse,
                     _ => GeometryKind.Segment
                 },
                 PointIds = _pendingPoints.ToList(),
