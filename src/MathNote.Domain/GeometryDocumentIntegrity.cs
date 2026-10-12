@@ -14,6 +14,8 @@ public static class GeometryDocumentIntegrity
         var statistics = document.StatisticsWorkspaces ?? new List<StatisticsWidget>();
         var cas = document.CasCells ?? new List<CasCell>();
         var groups = document.Groups ?? new List<GeometryGroup>();
+        var texts = document.TextWidgets ?? new List<TextWidget>();
+        var images = document.ImageWidgets ?? new List<ImageWidget>();
         var pointIds = points.Select(point => point.Id).ToHashSet();
         var itemIds = items.Select(item => item.Id).ToHashSet();
 
@@ -30,6 +32,10 @@ public static class GeometryDocumentIntegrity
             issues.Add($"Duplicate statistics workspace ID: {duplicate.Key}.");
         foreach (var duplicate in cas.GroupBy(value => value.Id).Where(group => group.Count() > 1))
             issues.Add($"Duplicate CAS cell ID: {duplicate.Key}.");
+        foreach (var duplicate in texts.GroupBy(value => value.Id).Where(group => group.Count() > 1))
+            issues.Add($"Duplicate text widget ID: {duplicate.Key}.");
+        foreach (var duplicate in images.GroupBy(value => value.Id).Where(group => group.Count() > 1))
+            issues.Add($"Duplicate image widget ID: {duplicate.Key}.");
         foreach (var point in points)
         {
             if (point.Id == Guid.Empty) issues.Add("A point has an empty ID.");
@@ -44,6 +50,14 @@ public static class GeometryDocumentIntegrity
         {
             if (item.Id == Guid.Empty) issues.Add("A geometry object has an empty ID.");
             if (!Enum.IsDefined(item.Kind)) issues.Add($"Geometry {item.Id} has an unknown kind.");
+            if (item.OwnerId is Guid ownerId)
+            {
+                var owner = items.FirstOrDefault(candidate => candidate.Id == ownerId);
+                if (owner is null)
+                    issues.Add($"Geometry {item.Id} references missing owner {ownerId}.");
+                else if (owner.Kind is not (GeometryKind.Polygon or GeometryKind.Triangle))
+                    issues.Add($"Geometry {item.Id} has a non-polygon owner {ownerId}.");
+            }
             foreach (Guid pointId in item.PointIds ?? new List<Guid>())
                 if (!pointIds.Contains(pointId))
                     issues.Add($"Geometry {item.Id} references missing point {pointId}.");
@@ -94,6 +108,17 @@ public static class GeometryDocumentIntegrity
             foreach (Guid itemId in group.ItemIds ?? new List<Guid>())
                 if (!itemIds.Contains(itemId)) issues.Add($"Group {group.Id} references missing geometry {itemId}.");
         }
+        foreach (var text in texts)
+            if (text.Id == Guid.Empty || string.IsNullOrWhiteSpace(text.Text) || text.Text.Length > 20_000 ||
+                new[] { text.X, text.Y, text.Width, text.Height, text.FontSize, text.Opacity }.Any(value => !double.IsFinite(value)) ||
+                text.Width < 40 || text.Height < 28 || text.FontSize < 6 || text.Opacity is < 0 or > 1)
+                issues.Add($"Text widget {text.Id} is invalid.");
+        foreach (var image in images)
+            if (image.Id == Guid.Empty || string.IsNullOrWhiteSpace(image.AssetKey) ||
+                image.AssetKey.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                new[] { image.X, image.Y, image.Width, image.Height, image.Opacity }.Any(value => !double.IsFinite(value)) ||
+                image.Width < 20 || image.Height < 20 || image.Opacity is < 0 or > 1)
+                issues.Add($"Image widget {image.Id} is invalid.");
 
         var state = new Dictionary<Guid, byte>();
         bool Visit(Guid id)

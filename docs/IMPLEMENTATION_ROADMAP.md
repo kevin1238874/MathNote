@@ -220,5 +220,20 @@ Delivered in the final Phase 2 increment:
 - Updated the portable win-x64 publish path and Inno Setup package to version 0.4.0, including
   third-party notices. Release builds complete with zero compiler warnings.
 
+## Phase 5 delivery
+
+- Added editable text-box and embedded-image objects with selection outlines, hover cursors,
+  move/resize, locking, duplication, deletion and object-list integration.
+- Images are stored inside `.mathnote` packages with bounded, validated asset entries. Text,
+  image and asset state participates in autosave, import/export and snapshot undo/redo.
+- Added a page navigator, duplicate-current-page action, fit-page and fit-width zoom commands.
+  Page duplication remaps stable geometry IDs, nested graph IDs, ink and embedded assets.
+- Extended page insert/delete/reorder logic to move notebook content objects atomically.
+- Added selective PDF export with `all`, individual pages and comma/range syntax such as
+  `1,3-5`, including inline guidance and validation.
+- Added Ctrl+V import of clipboard text and images as editable notebook objects, Backspace
+  deletion for selected objects, and a compact pen colour/thickness editor.
+- Corrected toolbar button sizing so generated tool icons retain their complete bounds.
+
 Future work: GPU-accelerated solid 3D rendering, general 3D intersections, notebook-wide
-virtualization and automated GUI/stylus tests.
+virtualization, PDF annotation and automated GUI/stylus tests.

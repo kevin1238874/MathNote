@@ -12,9 +12,12 @@ public sealed class NoteService(INoteStore store)
 
     public async Task<NotePackage> CreateAsync(CancellationToken ct = default)
     {
+        DateTimeOffset createdUtc = DateTimeOffset.UtcNow;
         var document = new NoteDocument
         {
-            Title = "New note",
+            Title = VietnamTime.NotebookTitle(createdUtc),
+            CreatedUtc = createdUtc,
+            UpdatedUtc = createdUtc,
             LayoutVersion = 2,
             PaperStyleVersion = 2,
             PaperStyle = PaperStyle.Ruled,

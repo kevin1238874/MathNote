@@ -14,7 +14,7 @@ namespace MathNote.Desktop;
 /// <summary>Editable, named, linked Euclidean objects and individual embedded function graph cards.</summary>
 public partial class MainWindow
 {
-    private const string DefaultGeometryColor = "#4F46E5";
+    private const string DefaultGeometryColor = GeometryConstructionService.DefaultLineColor;
     private readonly List<Guid> _pendingPoints = new();
     private readonly List<Guid> _pendingItems = new();
     private readonly HashSet<Guid> _selectedPointIds = new();
@@ -93,6 +93,8 @@ public partial class MainWindow
         _selectedItemId = null;
         _selectedPointIds.Clear();
         _selectedItemIds.Clear();
+        _selectedTextWidgetId = null;
+        _selectedImageWidgetId = null;
     }
 
     private void SelectOnlyPoint(Guid id)
@@ -264,7 +266,9 @@ public partial class MainWindow
                 IsHitTestVisible = false
             }, pos.X + point.LabelOffsetX, pos.Y + point.LabelOffsetY);
         }
+        RenderNotebookElements();
         SyncObjectListSelection();
+        RefreshPageList();
     }
 
     private static Brush PaperBackground(PaperStyle style)
@@ -411,7 +415,11 @@ public partial class MainWindow
             AddCanvasChild(new Polygon
             {
                 Points = new PointCollection(vertices),
-                Stroke = lineBrush, StrokeThickness = strokeWidth,
+                // Modern polygons delegate their outline to owned Segment objects.
+                // Keeping a second outline here made every side look duplicated and
+                // prevented one deleted side from staying visibly deleted.
+                Stroke = item.PolygonEdgesInitialized ? Brushes.Transparent : lineBrush,
+                StrokeThickness = strokeWidth,
                 Fill = BrushOf(item.FillColor, visualOpacity * (ghosted ? 0.08 : 0.14)), IsHitTestVisible = false
             }, 0, 0);
             RenderFigureName(item, vertices);
@@ -1102,6 +1110,13 @@ public partial class MainWindow
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
                     item.Id, false, string.IsNullOrWhiteSpace(item.Name) ? item.Kind.ToString() : item.Name,
                     item.Kind.ToString(), item.IsVisible, item.IsLocked));
+            foreach (var text in _document.TextWidgets)
+                _viewModel.Objects.Add(new GeometryObjectListEntry(
+                    text.Id, false, text.Text.Replace('\n', ' ').Trim(), "Text box",
+                    text.IsVisible, text.IsLocked, "Text"));
+            foreach (var image in _document.ImageWidgets)
+                _viewModel.Objects.Add(new GeometryObjectListEntry(
+                    image.Id, false, image.Name, "Image", image.IsVisible, image.IsLocked, "Image"));
             SyncObjectListSelection();
         }
         finally { _suppressObjectList = false; }
@@ -1110,7 +1125,10 @@ public partial class MainWindow
     private void SyncObjectListSelection()
     {
         if (_suppressObjectList) return;
-        var selected = SelectedPointIds().Concat(SelectedItemIds()).ToHashSet();
+        var selected = SelectedPointIds().Concat(SelectedItemIds())
+            .Concat(_selectedTextWidgetId is Guid textId ? new[] { textId } : Array.Empty<Guid>())
+            .Concat(_selectedImageWidgetId is Guid imageId ? new[] { imageId } : Array.Empty<Guid>())
+            .ToHashSet();
         var current = ObjectList.SelectedItems.Cast<GeometryObjectListEntry>()
             .Select(entry => entry.Id).ToHashSet();
         if (current.SetEquals(selected)) return;
@@ -1130,13 +1148,15 @@ public partial class MainWindow
         ClearGeometrySelection();
         foreach (var entry in ObjectList.SelectedItems.Cast<GeometryObjectListEntry>())
         {
-            if (entry.IsPoint) _selectedPointIds.Add(entry.Id);
+            if (entry.ObjectType == "Text") _selectedTextWidgetId = entry.Id;
+            else if (entry.ObjectType == "Image") _selectedImageWidgetId = entry.Id;
+            else if (entry.IsPoint) _selectedPointIds.Add(entry.Id);
             else _selectedItemIds.Add(entry.Id);
         }
         if (ObjectList.SelectedItem is GeometryObjectListEntry primary)
         {
-            _selectedPointId = primary.IsPoint ? primary.Id : null;
-            _selectedItemId = primary.IsPoint ? null : primary.Id;
+            _selectedPointId = primary.ObjectType == "Geometry" && primary.IsPoint ? primary.Id : null;
+            _selectedItemId = primary.ObjectType == "Geometry" && !primary.IsPoint ? primary.Id : null;
         }
         PropertiesPanel.Visibility = Visibility.Collapsed;
         RenderNotebook();
@@ -1150,7 +1170,19 @@ public partial class MainWindow
     private void ObjectVisibility_Click(object sender, RoutedEventArgs e)
     {
         if (_document is null || sender is not Button { Tag: GeometryObjectListEntry entry }) return;
-        if (entry.IsPoint)
+        if (entry.ObjectType == "Text")
+        {
+            var widget = _document.TextWidgets.FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (widget is null) return;
+            widget.IsVisible = !widget.IsVisible;
+        }
+        else if (entry.ObjectType == "Image")
+        {
+            var widget = _document.ImageWidgets.FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (widget is null) return;
+            widget.IsVisible = !widget.IsVisible;
+        }
+        else if (entry.IsPoint)
         {
             var point = _document.Points.FirstOrDefault(candidate => candidate.Id == entry.Id);
             if (point is null) return;
@@ -1170,7 +1202,19 @@ public partial class MainWindow
     private void ObjectLock_Click(object sender, RoutedEventArgs e)
     {
         if (_document is null || sender is not Button { Tag: GeometryObjectListEntry entry }) return;
-        if (entry.IsPoint)
+        if (entry.ObjectType == "Text")
+        {
+            var widget = _document.TextWidgets.FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (widget is null) return;
+            widget.IsLocked = !widget.IsLocked;
+        }
+        else if (entry.ObjectType == "Image")
+        {
+            var widget = _document.ImageWidgets.FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (widget is null) return;
+            widget.IsLocked = !widget.IsLocked;
+        }
+        else if (entry.IsPoint)
         {
             var point = _document.Points.FirstOrDefault(candidate => candidate.Id == entry.Id);
             if (point is null) return;
@@ -1192,7 +1236,7 @@ public partial class MainWindow
         if (_document is null) return null;
         GeometryItem? filledPolygon = null;
         foreach (var item in _document.Geometry.AsEnumerable().Reverse().Where(item =>
-                     item.IsVisible || _tool == ToolMode.ShowHideObject))
+                     item.IsVisible || _tool == ToolMode.ShowHideObject).OrderBy(ItemHitPriority))
         {
             if (item.Kind == GeometryKind.Function)
             {
@@ -1273,6 +1317,19 @@ public partial class MainWindow
         return filledPolygon;
     }
 
+    private static int ItemHitPriority(GeometryItem item) => item.Kind switch
+    {
+        // A finite object wins over an infinite one on the same path, matching
+        // GeoGebra's Segment-first selection behaviour.
+        GeometryKind.Segment => 0,
+        GeometryKind.Polyline or GeometryKind.Vector => 1,
+        GeometryKind.Polygon or GeometryKind.Triangle => 2,
+        GeometryKind.Circle or GeometryKind.Semicircle or GeometryKind.CircularArc or
+            GeometryKind.CircularSector => 3,
+        GeometryKind.Line or GeometryKind.Ray => 4,
+        _ => 2
+    };
+
     private static bool IsNearPath(Point position, IReadOnlyList<Point> points, bool closed)
     {
         if (points.Count < 2) return false;
@@ -1295,20 +1352,43 @@ public partial class MainWindow
         // A polygon side has a generous hit target, but its inner half must not
         // swallow the polygon fill. Within 5 px select the side; farther inside
         // select the owning polygon. Unrelated segments keep normal priority.
-        Guid first = hit.PointIds[0], second = hit.PointIds[1];
-        foreach (var polygon in _document.Geometry.AsEnumerable().Reverse().Where(item =>
-                     (item.IsVisible || _tool == ToolMode.ShowHideObject) &&
-                     (item.Kind is GeometryKind.Polygon or GeometryKind.Triangle)))
+        if (hit.OwnerId is Guid ownerId)
         {
-            bool ownsSide = Enumerable.Range(0, polygon.PointIds.Count).Any(index =>
-            {
-                Guid a = polygon.PointIds[index];
-                Guid b = polygon.PointIds[(index + 1) % polygon.PointIds.Count];
-                return (a == first && b == second) || (a == second && b == first);
-            });
-            if (ownsSide && IsInsidePolygon(position, ItemPoints(polygon))) return polygon;
+            var polygon = _document.Geometry.FirstOrDefault(item => item.Id == ownerId &&
+                (item.IsVisible || _tool == ToolMode.ShowHideObject) &&
+                item.Kind is GeometryKind.Polygon or GeometryKind.Triangle);
+            if (polygon is not null && IsInsidePolygon(position, ItemPoints(polygon))) return polygon;
         }
         return hit;
+    }
+
+    private List<GeometryItem> HitAlternativeItems(Point position)
+    {
+        if (_document is null) return [];
+        bool visible(GeometryItem item) => item.IsVisible || _tool == ToolMode.ShowHideObject;
+        bool hit(GeometryItem item)
+        {
+            var points = ItemPoints(item);
+            if (item.Kind == GeometryKind.Segment && points.Count == 2)
+                return SegmentDistance(position, points[0], points[1]) < 12;
+            if (item.Kind is GeometryKind.Line or GeometryKind.Ray && points.Count == 2)
+            {
+                var ends = ExtendedLineEndpoints(points[0], points[1], item.Kind == GeometryKind.Ray);
+                return ends is not null && SegmentDistance(position, ends.Value.Start, ends.Value.End) < 12;
+            }
+            if (item.Kind is GeometryKind.Polyline or GeometryKind.Vector && points.Count >= 2)
+                return Enumerable.Range(0, points.Count - 1).Any(index =>
+                    SegmentDistance(position, points[index], points[index + 1]) < 12);
+            if (item.Kind is GeometryKind.Polygon or GeometryKind.Triangle && points.Count >= 3)
+                return IsInsidePolygon(position, points) || Enumerable.Range(0, points.Count).Any(index =>
+                    SegmentDistance(position, points[index], points[(index + 1) % points.Count]) < 12);
+            if (item.Kind == GeometryKind.Circle && points.Count >= 2)
+                return System.Math.Abs((points[1] - points[0]).Length - (position - points[0]).Length) < 12;
+            return false;
+        }
+
+        return _document.Geometry.AsEnumerable().Reverse().Where(item => visible(item) && hit(item))
+            .OrderBy(ItemHitPriority).ToList();
     }
 
     private bool IsPointerOverToolInput(Point position)
@@ -1538,7 +1618,10 @@ public partial class MainWindow
             Kind = circle ? GeometryKind.Circle : GeometryKind.Segment,
             PointIds = new() { start, endpoint.Id },
             Name = NextObjectName(circle ? GeometryKind.Circle : GeometryKind.Segment),
-            Color = DefaultGeometryColor, FillColor = DefaultGeometryColor
+            Color = GeometryConstructionService.DefaultFigureColor(
+                circle ? GeometryKind.Circle : GeometryKind.Segment),
+            FillColor = GeometryConstructionService.DefaultFigureFillColor(
+                circle ? GeometryKind.Circle : GeometryKind.Segment)
         };
         _document.Geometry.Add(item);
         _selectedItemId = item.Id; _selectedPointId = null;
@@ -2332,8 +2415,8 @@ public partial class MainWindow
                 Kind = kind,
                 PointIds = _pendingPoints.ToList(),
                 Name = NextObjectName(kind),
-                Color = DefaultGeometryColor,
-                FillColor = DefaultGeometryColor
+                Color = GeometryConstructionService.DefaultFigureColor(kind),
+                FillColor = GeometryConstructionService.DefaultFigureFillColor(kind)
             };
             _document.Geometry.Add(item);
             _selectedItemId = item.Id;
@@ -2854,6 +2937,12 @@ public partial class MainWindow
         }
         if (_tool is ToolMode.Pen or ToolMode.Highlighter or ToolMode.InkSelect)
             return;
+        if (_tool == ToolMode.Text)
+        {
+            CreateTextWidgetAt(location);
+            e.Handled = true;
+            return;
+        }
         if (_tool == ToolMode.Pan)
         {
             _isPanning = true;
@@ -2865,19 +2954,22 @@ public partial class MainWindow
             e.Handled = true;
             return;
         }
-        if (HandleObjectActionTool(location))
+        if (HandleNotebookElementActionTool(location) || HandleObjectActionTool(location))
         {
             e.Handled = true;
             return;
         }
         if (_tool is ToolMode.Delete or ToolMode.ViewDelete)
         {
-            var point = HitPoint(location);
-            if (point is not null) RemovePointWithDependents(point.Id);
-            else
+            if (!EraseNotebookElementAt(location))
             {
-                var figure = HitItem(location);
-                if (figure is not null) RemoveItem(figure.Id);
+                var point = HitPoint(location);
+                if (point is not null) RemovePointWithDependents(point.Id);
+                else
+                {
+                    var figure = HitItem(location);
+                    if (figure is not null) RemoveItem(figure.Id);
+                }
             }
             e.Handled = true;
             return;
@@ -2963,6 +3055,11 @@ public partial class MainWindow
         }
         if (_tool == ToolMode.Move)
         {
+            if (TryBeginNotebookElementInteraction(location, e.ClickCount))
+            {
+                e.Handled = true;
+                return;
+            }
             if (TryBeginAdvancedWorkspaceInteraction(location))
             {
                 e.Handled = true;
@@ -3058,6 +3155,11 @@ public partial class MainWindow
     private void Board_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (_document is null) return;
+        if (e.LeftButton == MouseButtonState.Pressed && HandleNotebookElementMouseMove(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.LeftButton == MouseButtonState.Pressed && HandleAdvancedMouseMove(e))
         {
             e.Handled = true;
@@ -3080,6 +3182,7 @@ public partial class MainWindow
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             Point hover = e.GetPosition(Board);
+            if (UpdateNotebookElementPointer(hover)) return;
             bool overGraph = UpdateGraphPointerStatus(hover);
             bool overAdvanced = _document.ThreeDWorkspaces.Any(value => Contains(value.X, value.Y, value.Width, value.Height, hover)) ||
                 _document.StatisticsWorkspaces.Any(value => Contains(value.X, value.Y, value.Width, value.Height, hover));
@@ -3199,6 +3302,7 @@ public partial class MainWindow
 
     private void Board_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (FinishNotebookElementInteraction()) { e.Handled = true; return; }
         if (FinishAdvancedWorkspaceInteraction()) { e.Handled = true; return; }
         if (FinishGraphInteraction()) { e.Handled = true; return; }
         if (_isPanning)
@@ -3227,6 +3331,7 @@ public partial class MainWindow
     {
         if (_document is null || _tool != ToolMode.Move) return;
         Point location = e.GetPosition(Board);
+        if (TryShowNotebookElementContextMenu(location)) { e.Handled = true; return; }
         if (TryShowAdvancedContextMenu(location)) { e.Handled = true; return; }
         var graph = HitGraph(location);
         if (graph is not null)
@@ -3258,7 +3363,7 @@ public partial class MainWindow
             else { _selectedItemId = item.Id; _selectedPointId = null; }
         }
         RenderNotebook();
-        ShowSelectionContextMenu();
+        ShowSelectionContextMenu(location);
         e.Handled = true;
     }
 
@@ -3317,6 +3422,7 @@ public partial class MainWindow
     private void EraseGeometryAt(Point location)
     {
         if (_document is null) return;
+        if (EraseNotebookElementAt(location)) return;
         var point = HitPoint(location);
         if (point is not null)
         {
@@ -3337,10 +3443,10 @@ public partial class MainWindow
             _viewModel.StatusText = "Unlock the object before deleting it";
             return;
         }
-        _document.Geometry.RemoveAll(x => x.Id == id ||
-            (x.Kind == GeometryKind.Measurement && removed.Kind != GeometryKind.Measurement &&
-             x.PointIds.SequenceEqual(removed.PointIds)));
-        foreach (var group in _document.Groups) group.ItemIds.Remove(id);
+        var construction = new GeometryConstructionService(_document);
+        var removedIds = construction.ExpandOwnedFigureIds([id]);
+        construction.DeleteFigures([id]);
+        foreach (var group in _document.Groups) group.ItemIds.RemoveAll(removedIds.Contains);
         _document.Groups.RemoveAll(group => group.PointIds.Count + group.ItemIds.Count < 2);
         ClearGeometrySelection();
         PropertiesPanel.Visibility = Visibility.Collapsed;
@@ -3374,6 +3480,7 @@ public partial class MainWindow
     private void DeleteSelectedFigure()
     {
         if (_document is null) return;
+        if (DeleteSelectedNotebookElement()) return;
         if (_selectedThreeDId is not null && SelectionCount == 0)
         {
             DeleteThreeD_Click(this, new RoutedEventArgs());
@@ -3400,10 +3507,9 @@ public partial class MainWindow
             return;
         }
 
-        var selectedItems = _document.Geometry.Where(item => itemIds.Contains(item.Id)).ToList();
-        _document.Geometry.RemoveAll(item => itemIds.Contains(item.Id) ||
-            (item.Kind == GeometryKind.Measurement && selectedItems.Any(selected =>
-                selected.Kind != GeometryKind.Measurement && item.PointIds.SequenceEqual(selected.PointIds))));
+        var construction = new GeometryConstructionService(_document);
+        var removedItemIds = construction.ExpandOwnedFigureIds(itemIds);
+        construction.DeleteFigures(itemIds);
         foreach (Guid id in pointIds) GeometryEngine.DeletePoint(_document, id);
         _document.Groups.RemoveAll(group =>
         {
@@ -3411,7 +3517,7 @@ public partial class MainWindow
             group.ItemIds.RemoveAll(itemId => !_document.Geometry.Any(item => item.Id == itemId));
             return group.PointIds.Count + group.ItemIds.Count < 2;
         });
-        int count = pointIds.Count + itemIds.Count;
+        int count = pointIds.Count + removedItemIds.Count;
         ClearGeometrySelection();
         PropertiesPanel.Visibility = Visibility.Collapsed;
         _pendingPoints.Clear();
@@ -3449,7 +3555,7 @@ public partial class MainWindow
         }.ShowDialog();
     }
 
-    private void ShowSelectionContextMenu()
+    private void ShowSelectionContextMenu(Point? hitLocation = null)
     {
         if (_document is null) return;
         var point = _selectedPointId is Guid pointId
@@ -3479,6 +3585,26 @@ public partial class MainWindow
             Header = count > 1 ? name : $"{(point is not null ? "Point" : item!.Kind.ToString())}: {name}",
             IsEnabled = false
         });
+        if (count == 1 && item is not null && hitLocation is Point location)
+        {
+            var alternatives = HitAlternativeItems(location)
+                .Where(candidate => candidate.Id != item.Id).ToList();
+            if (alternatives.Count > 0)
+            {
+                var selectAnother = new MenuItem { Header = "Select another", Icon = "↪" };
+                foreach (var alternative in alternatives)
+                {
+                    GeometryItem target = alternative;
+                    selectAnother.Items.Add(MenuAction($"{target.Kind}: {target.Name}", () =>
+                    {
+                        SelectOnlyItem(target.Id);
+                        RenderNotebook();
+                    }));
+                }
+                menu.Items.Add(selectAnother);
+                menu.Items.Add(new Separator());
+            }
+        }
         menu.Items.Add(MenuAction(showLabel ? "✓  Hide label" : "○  Show label", ToggleSelectedLabel));
         if (count == 1)
         {

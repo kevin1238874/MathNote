@@ -2,7 +2,10 @@ using MathNote.Domain;
 
 namespace MathNote.Application;
 
-public sealed record NotePackage(NoteDocument Document, byte[] InkData);
+public sealed record NotePackage(
+    NoteDocument Document,
+    byte[] InkData,
+    IReadOnlyDictionary<string, byte[]>? Assets = null);
 
 public interface INoteStore
 {

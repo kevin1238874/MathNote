@@ -13,6 +13,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public ObservableCollection<NoteSummary> Notes { get; } = new();
     public ObservableCollection<GeometryObjectListEntry> Objects { get; } = new();
+    public ObservableCollection<PageListEntry> Pages { get; } = new();
 
     public string StatusText
     {
@@ -31,8 +32,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
 }
 
+public sealed record PageListEntry(int Index)
+{
+    public string Label => $"Page {Index + 1}";
+    public string Number => (Index + 1).ToString();
+}
+
 public sealed record GeometryObjectListEntry(
-    Guid Id, bool IsPoint, string Name, string Kind, bool IsVisible, bool IsLocked)
+    Guid Id, bool IsPoint, string Name, string Kind, bool IsVisible, bool IsLocked,
+    string ObjectType = "Geometry")
 {
     public string VisibilityGlyph => IsVisible ? "●" : "○";
     public string LockGlyph => IsLocked ? "🔒" : "○";

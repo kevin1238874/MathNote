@@ -38,6 +38,11 @@ Example `manifest.json`:
 
 Geometry kind IDs remain append-only for compatibility: 0 segment, 1 rectangle, 2 ellipse, 3 preserved function card, 4 legacy triangle, 5 circle, 6 line, 7 ray, 8 polygon, 9 polyline, 10 vector, 11 semicircle, 12 circular arc, 13 circular sector, 14 angle and 15 measurement. Point kinds are also append-only and cover free points, centres/midpoints, line-line/line-circle/circle-circle intersections, line constraints, points on objects, regular-polygon vertices, fixed offsets, reflected points and copied-distance compass helpers. Geometry shapes refer to stable IDs in `pointIds`; dependent point sources are stored in `parents`, with numeric constraint values in `parameter1`/`parameter2`. Points and geometry persist visibility and lock state alongside color, opacity, size/thickness and `showLabel`.
 
+Polygon and triangle sides are persisted as first-class segment objects. Each generated side stores
+the polygon ID in `ownerId`, while `polygonEdgesInitialized` prevents an intentionally deleted side
+from being recreated on the next load. Deleting a polygon cascades to its owned sides but preserves
+the polygon's vertex points and any coincident segment that was created independently.
+
 Legacy documents without `layoutVersion` are converted once from the old 1600×1000 canvas when first opened. Exported current documents include `layoutVersion=2`.
 
 Documents with `paperStyleVersion` below 2 are migrated once to the ruled-paper default. Version 2 stores `paperStyle`: 0 plain, 1 ruled or 2 square grid.
@@ -55,3 +60,11 @@ The manifest remains backward compatible and now optionally contains:
 
 Missing collections are initialized as empty when opening older packages. IDs are stable GUIDs;
 all card bounds and cameras are normalized and validated before a document is used or saved.
+
+## Phase 5 notebook content
+
+The ZIP can additionally contain `assets/<asset-key>` entries. The manifest's `textWidgets`
+collection stores editable text, page coordinates, bounds, typography, colors, opacity,
+visibility and lock state. `imageWidgets` stores bounds and display state plus an `assetKey`
+that resolves to binary image data inside the package, so a note never depends on the original
+file path. Individual assets are limited to 25 MB and the complete asset table to 100 MB.

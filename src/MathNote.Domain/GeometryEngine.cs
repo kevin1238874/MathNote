@@ -339,8 +339,18 @@ public static class GeometryEngine
             grew = deleted.Count > previous;
         } while (grew);
         document.Points.RemoveAll(p => deleted.Contains(p.Id));
-        document.Geometry.RemoveAll(item =>
-            (item.PointIds ?? new List<Guid>()).Any(deleted.Contains));
+        var deletedItems = document.Geometry
+            .Where(item => (item.PointIds ?? new List<Guid>()).Any(deleted.Contains))
+            .Select(item => item.Id).ToHashSet();
+        do
+        {
+            int previous = deletedItems.Count;
+            foreach (var item in document.Geometry)
+                if (item.OwnerId is Guid ownerId && deletedItems.Contains(ownerId))
+                    deletedItems.Add(item.Id);
+            grew = deletedItems.Count > previous;
+        } while (grew);
+        document.Geometry.RemoveAll(item => deletedItems.Contains(item.Id));
         return true;
     }
 

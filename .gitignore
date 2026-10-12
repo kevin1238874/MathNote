@@ -39,3 +39,4 @@ __pycache__/
 # the desktop project. Other sizes are reproducible with scripts/build-icon.ps1.
 /src/MathNote.Desktop/Assets/MathNote-icon-*.png
 !/src/MathNote.Desktop/Assets/MathNote-icon-32.png
+!/src/MathNote.Desktop/Assets/MathNote-icon-256.png

@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -36,6 +37,7 @@ public partial class MainWindow : Window
     private readonly ScaleTransform _scale = new(1, 1);
     private readonly Stack<CanvasSnapshot> _undo = new();
     private readonly Stack<CanvasSnapshot> _redo = new();
+    private Dictionary<string, byte[]> _embeddedAssets = new(StringComparer.OrdinalIgnoreCase);
 
     private NoteDocument? _document;
     private CanvasSnapshot? _lastSnapshot;
@@ -50,10 +52,13 @@ public partial class MainWindow : Window
     private ToolMode _measureGroupTool = ToolMode.Angle;
     private ToolMode _transformGroupTool = ToolMode.ReflectLine;
     private ToolMode _viewGroupTool = ToolMode.Pan;
+    private ToolMode _insertGroupTool = ToolMode.Text;
     private Color _penColor = Color.FromRgb(31, 41, 55);
+    private double _penWidth = 2.8;
     private bool _restoring;
     private bool _suppressList;
     private bool _suppressObjectList;
+    private bool _suppressPageList;
     private bool _dirty;
     private bool _saving;
     private bool _closing;
@@ -62,7 +67,10 @@ public partial class MainWindow : Window
     private int _revision;
     private Button? _hoverGroupButton;
 
-    private sealed record CanvasSnapshot(byte[] Ink, GeometryDocumentState Document);
+    private sealed record CanvasSnapshot(
+        byte[] Ink,
+        GeometryDocumentState Document,
+        IReadOnlyDictionary<string, byte[]> Assets);
 
     public MainWindow()
     {
@@ -115,6 +123,28 @@ public partial class MainWindow : Window
             _document.StatisticsWorkspaces ??= new List<StatisticsWidget>();
             _document.CasCells ??= new List<CasCell>();
             _document.Groups ??= new List<MathNote.Domain.GeometryGroup>();
+            _document.TextWidgets ??= new List<TextWidget>();
+            _document.ImageWidgets ??= new List<ImageWidget>();
+            _embeddedAssets = (package.Assets ?? new Dictionary<string, byte[]>())
+                .ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+            foreach (var text in _document.TextWidgets)
+            {
+                text.Text = string.IsNullOrWhiteSpace(text.Text) ? "Text" : text.Text;
+                text.FontFamily = string.IsNullOrWhiteSpace(text.FontFamily) ? "Segoe UI" : text.FontFamily;
+                text.Color = string.IsNullOrWhiteSpace(text.Color) ? "#111827" : text.Color;
+                text.BackgroundColor = string.IsNullOrWhiteSpace(text.BackgroundColor) ? "#00FFFFFF" : text.BackgroundColor;
+                text.Width = System.Math.Clamp(text.Width, 80, PageWidth);
+                text.Height = System.Math.Clamp(text.Height, 44, 700);
+                text.FontSize = System.Math.Clamp(text.FontSize, 8, 96);
+                text.Opacity = System.Math.Clamp(text.Opacity, 0.1, 1);
+            }
+            foreach (var image in _document.ImageWidgets)
+            {
+                image.Name = string.IsNullOrWhiteSpace(image.Name) ? "Image" : image.Name;
+                image.Width = System.Math.Clamp(image.Width, 40, PageWidth);
+                image.Height = System.Math.Clamp(image.Height, 40, 1000);
+                image.Opacity = System.Math.Clamp(image.Opacity, 0.1, 1);
+            }
             foreach (var graph in _document.Graphs)
             {
                 graph.Expressions ??= new List<GraphExpression>();
@@ -159,8 +189,10 @@ public partial class MainWindow : Window
                 item.PointIds ??= new List<Guid>();
                 item.Trace ??= new List<GeometryTracePoint>();
                 item.Name ??= "";
-                item.Color = string.IsNullOrWhiteSpace(item.Color) ? "#2563EB" : item.Color;
-                item.FillColor = string.IsNullOrWhiteSpace(item.FillColor) ? item.Color : item.FillColor;
+                item.Color = string.IsNullOrWhiteSpace(item.Color)
+                    ? GeometryConstructionService.DefaultFigureColor(item.Kind) : item.Color;
+                item.FillColor = string.IsNullOrWhiteSpace(item.FillColor)
+                    ? GeometryConstructionService.DefaultFigureFillColor(item.Kind) : item.FillColor;
                 item.Opacity = System.Math.Clamp(item.Opacity <= 0 ? 1 : item.Opacity, 0.1, 1);
                 item.Thickness = System.Math.Clamp(item.Thickness <= 0 ? 2.5 : item.Thickness, 1, 8);
             }
@@ -265,7 +297,8 @@ public partial class MainWindow : Window
 
     private CanvasSnapshot Capture() => new(
         InkBinarySerializer.Serialize(Board.Strokes),
-        GeometryDocumentState.Capture(_document ?? throw new InvalidOperationException("No notebook is open.")));
+        GeometryDocumentState.Capture(_document ?? throw new InvalidOperationException("No notebook is open.")),
+        _embeddedAssets.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase));
 
     private void Apply(CanvasSnapshot snapshot)
     {
@@ -275,6 +308,8 @@ public partial class MainWindow : Window
         {
             SetStrokes(InkBinarySerializer.Deserialize(snapshot.Ink));
             snapshot.Document.Restore(_document);
+            _embeddedAssets = snapshot.Assets.ToDictionary(
+                pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
             TitleBox.Text = _document.Title;
             _pendingPoints.Clear();
             _pendingItems.Clear();
@@ -326,7 +361,7 @@ public partial class MainWindow : Window
                 ? "Untitled notebook" : TitleBox.Text.Trim();
             _document.UpdatedUtc = DateTimeOffset.UtcNow;
             await _notes.SaveAsync(new NotePackage(
-                _document, InkBinarySerializer.Serialize(Board.Strokes)));
+                _document, InkBinarySerializer.Serialize(Board.Strokes), _embeddedAssets));
             _dirty = _revision != version;
             _viewModel.StatusText = _dirty ? "More changes to save" : "Saved locally";
         }
@@ -342,22 +377,49 @@ public partial class MainWindow : Window
         {
             _viewModel.Notes.Clear();
             foreach (var note in notes) _viewModel.Notes.Add(note);
+            RefreshNotebookSearch();
             NoteList.SelectedItem = _viewModel.Notes.FirstOrDefault(x => x.Id == selected);
         }
         finally { _suppressList = false; }
+    }
+
+    private void NoteSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        RefreshNotebookSearch();
+
+    private void RefreshNotebookSearch()
+    {
+        if (NoteList is null || NoteSearchBox is null) return;
+        string query = NoteSearchBox.Text.Trim();
+        ICollectionView view = CollectionViewSource.GetDefaultView(NoteList.ItemsSource);
+        view.Filter = item => item is NoteSummary note &&
+            (query.Length == 0 ||
+             note.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+             note.UpdatedHanoiText.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+        view.Refresh();
+    }
+
+    private void ToolBarScroller_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not ScrollViewer scroller || Keyboard.Modifiers != ModifierKeys.Shift) return;
+        scroller.ScrollToHorizontalOffset(scroller.HorizontalOffset - e.Delta);
+        e.Handled = true;
     }
 
     private async void NoteList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressList || NoteList.SelectedItem is not NoteSummary summary
             || summary.Id == _document?.Id) return;
-        await Safely(async () =>
-        {
-            await SaveCurrentAsync();
-            var opened = await _notes.OpenAsync(summary.Id);
-            if (opened is null) throw new FileNotFoundException("Notebook missing.");
-            LoadPackage(opened);
-        });
+        await Safely(() => OpenNotebookAsync(summary.Id));
+    }
+
+    private async Task OpenNotebookAsync(Guid id)
+    {
+        if (_document?.Id == id) return;
+        await SaveCurrentAsync();
+        var opened = await _notes.OpenAsync(id);
+        if (opened is null) throw new FileNotFoundException("Notebook missing.");
+        LoadPackage(opened);
+        await RefreshListAsync();
     }
 
     private void TitleBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -374,6 +436,109 @@ public partial class MainWindow : Window
             RecordChange();
     }
 
+    private void TitleBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        Keyboard.ClearFocus();
+        Board.Focus();
+        e.Handled = true;
+    }
+
+    private void NoteMore_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: NoteSummary summary } button) return;
+        e.Handled = true;
+        var menu = new ContextMenu
+        {
+            PlacementTarget = button,
+            Placement = PlacementMode.Bottom,
+            HorizontalOffset = -228
+        };
+
+        MenuItem action(string header, string icon, Func<Task> command)
+        {
+            var item = new MenuItem { Header = header, Icon = icon };
+            item.Click += async (_, _) => await Safely(command);
+            return item;
+        }
+
+        menu.Items.Add(action("Open notebook", "↗", () => OpenNotebookAsync(summary.Id)));
+        menu.Items.Add(action("Rename…", "✎", () => RenameNotebookAsync(summary)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(action("Export PDF…", "PDF", async () =>
+        {
+            await OpenNotebookAsync(summary.Id);
+            Pdf_Click(this, new RoutedEventArgs());
+        }));
+        menu.Items.Add(action("Export editable note…", "⇧", () => ExportNotebookAsync(summary)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(action("Delete notebook…", "×", () => DeleteNotebookAsync(summary)));
+        button.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    private async Task RenameNotebookAsync(NoteSummary summary)
+    {
+        string? title = PromptForNotebookTitle(summary.Title);
+        if (title is null) return;
+        if (_document?.Id == summary.Id)
+        {
+            _document.Title = title;
+            _restoring = true;
+            try { TitleBox.Text = title; }
+            finally { _restoring = false; }
+            RecordChange();
+            await SaveCurrentAsync();
+        }
+        else
+        {
+            var package = await _notes.OpenAsync(summary.Id);
+            if (package is null) throw new FileNotFoundException("Notebook missing.");
+            package.Document.Title = title;
+            package.Document.UpdatedUtc = DateTimeOffset.UtcNow;
+            await _notes.SaveAsync(package);
+        }
+        await RefreshListAsync();
+        _viewModel.StatusText = $"Renamed notebook to '{title}'";
+    }
+
+    private string? PromptForNotebookTitle(string current)
+    {
+        var input = new TextBox
+        {
+            Text = current, MaxLength = 120, FontSize = 14,
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        var ok = new Button { Content = "Rename", Width = 90, Height = 34, IsDefault = true };
+        var cancel = new Button { Content = "Cancel", Width = 86, Height = 34, IsCancel = true };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        buttons.Children.Add(cancel); buttons.Children.Add(ok);
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Notebook name", FontSize = 17, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 10)
+        });
+        panel.Children.Add(input); panel.Children.Add(buttons);
+        var dialog = new Window
+        {
+            Owner = this, Title = "Rename notebook", Content = panel,
+            Width = 390, Height = 170, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false, Background = Brushes.White
+        };
+        ok.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = true;
+        };
+        input.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
+        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
+    }
+
     private async void New_Click(object sender, RoutedEventArgs e) =>
         await Safely(async () =>
         {
@@ -388,20 +553,27 @@ public partial class MainWindow : Window
     private async void Delete_Click(object sender, RoutedEventArgs e)
     {
         if (_document is null) return;
-        if (MessageBox.Show(this, $"Delete '{_document.Title}' and its local backups?",
-                "Delete notebook", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-            return;
-        await Safely(async () =>
+        await Safely(() => DeleteNotebookAsync(
+            new NoteSummary(_document.Id, _document.Title, _document.UpdatedUtc)));
+    }
+
+    private async Task DeleteNotebookAsync(NoteSummary summary)
+    {
+        if (MessageBox.Show(this, $"Delete '{summary.Title}' and its local backups?",
+                "Delete notebook", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        bool deletingCurrent = _document?.Id == summary.Id;
+        await _notes.DeleteAsync(summary.Id);
+        if (deletingCurrent)
         {
-            await _notes.DeleteAsync(_document.Id);
             var existing = await _notes.ListAsync();
             var opened = existing.Count > 0
                 ? await _notes.OpenAsync(existing[0].Id)
                 : await _notes.CreateAsync();
             if (opened is null) throw new FileNotFoundException("Cannot load notebook.");
             LoadPackage(opened);
-            await RefreshListAsync();
-        });
+        }
+        await RefreshListAsync();
     }
 
     private async void Import_Click(object sender, RoutedEventArgs e)
@@ -437,9 +609,24 @@ public partial class MainWindow : Window
         });
     }
 
+    private async Task ExportNotebookAsync(NoteSummary summary)
+    {
+        if (_document?.Id == summary.Id) await SaveCurrentAsync();
+        var dialog = new SaveFileDialog
+        {
+            Filter = "MathNote notebook (*.mathnote)|*.mathnote",
+            FileName = SafeFileName(summary.Title) + ".mathnote"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        await _notes.ExportAsync(summary.Id, dialog.FileName);
+        _viewModel.StatusText = "Editable notebook exported";
+    }
+
     private async void Pdf_Click(object sender, RoutedEventArgs e)
     {
         if (_document is null) return;
+        IReadOnlyList<int>? selectedPages = PromptForPdfPages(_document.PageCount);
+        if (selectedPages is null) return;
         var dialog = new SaveFileDialog
         {
             Filter = "PDF document (*.pdf)|*.pdf",
@@ -451,7 +638,7 @@ public partial class MainWindow : Window
             await SaveCurrentAsync();
             Board.UpdateLayout();
             var pages = new List<BitmapSource>();
-            for (int p = 0; p < _document.PageCount; p++)
+            foreach (int p in selectedPages)
             {
                 // Draw only this physical page, not the gaps between note pages.
                 double top = p * (PageHeight + PageGap);
@@ -474,8 +661,82 @@ public partial class MainWindow : Window
                 pages.Add(image);
             }
             PdfPageExporter.ExportPages(pages, dialog.FileName);
-            _viewModel.StatusText = $"Exported {_document.PageCount} PDF page(s)";
+            _viewModel.StatusText = $"Exported {selectedPages.Count} PDF page(s)";
         });
+    }
+
+    private IReadOnlyList<int>? PromptForPdfPages(int pageCount)
+    {
+        var all = new RadioButton
+        {
+            Content = $"All pages (1–{pageCount})", IsChecked = true,
+            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10)
+        };
+        var selected = new RadioButton
+        {
+            Content = "Selected pages", Margin = new Thickness(0, 0, 0, 7)
+        };
+        var input = new TextBox
+        {
+            Text = "1", IsEnabled = false, FontSize = 14,
+            ToolTip = "Use commas for separate pages and a hyphen for a range."
+        };
+        var error = new TextBlock
+        {
+            Foreground = BrushOf("#B42318"), Margin = new Thickness(0, 7, 0, 0),
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+        };
+        selected.Checked += (_, _) => { input.IsEnabled = true; input.Focus(); input.SelectAll(); };
+        all.Checked += (_, _) => input.IsEnabled = false;
+
+        var ok = new Button
+        {
+            Content = "Continue", Width = 96, IsDefault = true,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        var cancel = new Button { Content = "Cancel", Width = 88, IsCancel = true };
+        var dialog = new Window
+        {
+            Owner = this, Title = "Export PDF pages", Width = 440, Height = 315,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize, Background = Brushes.White
+        };
+        IReadOnlyList<int>? result = null;
+        ok.Click += (_, _) =>
+        {
+            try
+            {
+                result = PageRangeParser.Parse(all.IsChecked == true ? "all" : input.Text, pageCount);
+                dialog.DialogResult = true;
+            }
+            catch (FormatException ex)
+            {
+                error.Text = ex.Message;
+                error.Visibility = Visibility.Visible;
+                input.Focus(); input.SelectAll();
+            }
+        };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 18, 0, 0)
+        };
+        buttons.Children.Add(cancel); buttons.Children.Add(ok);
+        var root = new StackPanel { Margin = new Thickness(22) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "Choose pages to export", FontSize = 19, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 16)
+        });
+        root.Children.Add(all); root.Children.Add(selected); root.Children.Add(input);
+        root.Children.Add(new TextBlock
+        {
+            Text = "How to enter pages: 1,3-5 exports pages 1, 3, 4 and 5.\nYou can also enter a single page, for example 2.",
+            Foreground = BrushOf("#667085"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0)
+        });
+        root.Children.Add(error); root.Children.Add(buttons); dialog.Content = root;
+        return dialog.ShowDialog() == true ? result : null;
     }
 
     private void ExportPagePng_Click(object sender, RoutedEventArgs e)
@@ -547,6 +808,7 @@ public partial class MainWindow : Window
             Button button when ReferenceEquals(button, MeasureGroupButton) => ToolMode.Angle,
             Button button when ReferenceEquals(button, TransformGroupButton) => ToolMode.ReflectLine,
             Button button when ReferenceEquals(button, ViewGroupButton) => ToolMode.Pan,
+            Button button when ReferenceEquals(button, InsertGroupButton) => ToolMode.Text,
             _ => null
         };
         if (tool is ToolMode selected) SetTool(selected);
@@ -585,6 +847,7 @@ public partial class MainWindow : Window
         else if (tool is ToolMode.Pan or ToolMode.ShowHideObject or ToolMode.ShowHideLabel or
                  ToolMode.CopyVisualStyle or ToolMode.ViewDelete)
             _viewGroupTool = tool;
+        else if (tool == ToolMode.Text) _insertGroupTool = tool;
         UpdateToolGroupCaptions();
     }
 
@@ -600,6 +863,7 @@ public partial class MainWindow : Window
         SetGroupIcon(MeasureGroupButton, _measureGroupTool);
         SetGroupIcon(TransformGroupButton, _transformGroupTool);
         SetGroupIcon(ViewGroupButton, _viewGroupTool);
+        SetGroupIcon(InsertGroupButton, _insertGroupTool);
     }
 
     private static void SetGroupIcon(Button button, ToolMode tool)
@@ -712,6 +976,7 @@ public partial class MainWindow : Window
                 ToolMode.ShowHideObject => "Show / hide object: click any normal or ghosted object to toggle it",
                 ToolMode.ShowHideLabel => "Show / hide label: click an object",
                 ToolMode.CopyVisualStyle => "Copy visual style: select a source, then target objects",
+                ToolMode.Text => "Text box: click the page, then enter text",
                 _ => $"Tool: {tool}"
             };
         if (_document is not null) RenderNotebook();
@@ -784,6 +1049,7 @@ public partial class MainWindow : Window
             ToolMode.ShowHideObject => ("Show / hide object", "Visible objects are normal; hidden objects appear as faint ghosts. Click either state to toggle it."),
             ToolMode.ShowHideLabel => ("Show / hide label", "Click a point or figure to toggle its label."),
             ToolMode.CopyVisualStyle => ("Copy visual style", "Select the source, then click one or more target objects."),
+            ToolMode.Text => ("Text box", "Click anywhere on a page to insert an editable text box."),
             _ => (tool.ToString(), "")
         };
         ToolHintTitle.Text = title;
@@ -817,6 +1083,7 @@ public partial class MainWindow : Window
             ToolMode.RotatePoint or ToolMode.TranslateVector or ToolMode.DilatePoint);
         SetState(ViewGroupButton, _tool is ToolMode.Pan or ToolMode.ShowHideObject or
             ToolMode.ShowHideLabel or ToolMode.CopyVisualStyle or ToolMode.ViewDelete);
+        SetState(InsertGroupButton, _tool == ToolMode.Text);
     }
 
     private void ApplyInkStyle()
@@ -825,15 +1092,16 @@ public partial class MainWindow : Window
         bool highlighter = _tool == ToolMode.Highlighter;
         attrs.Color = highlighter ? Colors.Yellow : _penColor;
         attrs.IsHighlighter = highlighter;
-        attrs.Width = highlighter ? 16 : 2.8;
-        attrs.Height = highlighter ? 16 : 2.8;
+        attrs.Width = highlighter ? 16 : _penWidth;
+        attrs.Height = highlighter ? 16 : _penWidth;
         attrs.FitToCurve = true;
         Board.DefaultDrawingAttributes = attrs;
     }
 
     private sealed record PageContent(
         List<Guid> FreePointIds, List<Guid> LegacyItemIds, List<Guid> GraphIds,
-        List<Guid> ThreeDIds, List<Guid> StatisticsIds, List<Stroke> Strokes);
+        List<Guid> ThreeDIds, List<Guid> StatisticsIds, List<Guid> TextIds,
+        List<Guid> ImageIds, List<Stroke> Strokes);
 
     private int PageIndexForY(double y)
     {
@@ -853,7 +1121,7 @@ public partial class MainWindow : Window
 
     private PageContent CapturePageContent(Func<int, bool> pagePredicate)
     {
-        if (_document is null) return new(new(), new(), new(), new(), new(), new());
+        if (_document is null) return new(new(), new(), new(), new(), new(), new(), new(), new());
         var pointIds = _document.Points
             .Where(point => point.Kind == GeometryPointKind.Free &&
                 pagePredicate(PageIndexForY(PositionOf(point).Y)))
@@ -871,12 +1139,18 @@ public partial class MainWindow : Window
         var statisticsIds = _document.StatisticsWorkspaces
             .Where(widget => pagePredicate(PageIndexForY(widget.Y + widget.Height / 2)))
             .Select(widget => widget.Id).ToList();
+        var textIds = _document.TextWidgets
+            .Where(widget => pagePredicate(PageIndexForY(widget.Y + widget.Height / 2)))
+            .Select(widget => widget.Id).ToList();
+        var imageIds = _document.ImageWidgets
+            .Where(widget => pagePredicate(PageIndexForY(widget.Y + widget.Height / 2)))
+            .Select(widget => widget.Id).ToList();
         var strokes = Board.Strokes.Where(stroke =>
         {
             Rect bounds = stroke.GetBounds();
             return pagePredicate(PageIndexForY(bounds.Top + bounds.Height / 2));
         }).ToList();
-        return new(pointIds, itemIds, graphIds, threeDIds, statisticsIds, strokes);
+        return new(pointIds, itemIds, graphIds, threeDIds, statisticsIds, textIds, imageIds, strokes);
     }
 
     private void TranslatePageContent(PageContent content, double deltaY)
@@ -907,6 +1181,16 @@ public partial class MainWindow : Window
         foreach (Guid id in content.StatisticsIds)
         {
             var widget = _document.StatisticsWorkspaces.FirstOrDefault(candidate => candidate.Id == id);
+            if (widget is not null) widget.Y += deltaY;
+        }
+        foreach (Guid id in content.TextIds)
+        {
+            var widget = _document.TextWidgets.FirstOrDefault(candidate => candidate.Id == id);
+            if (widget is not null) widget.Y += deltaY;
+        }
+        foreach (Guid id in content.ImageIds)
+        {
+            var widget = _document.ImageWidgets.FirstOrDefault(candidate => candidate.Id == id);
             if (widget is not null) widget.Y += deltaY;
         }
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
@@ -941,7 +1225,9 @@ public partial class MainWindow : Window
             if (top != bottom && (affected.Contains(top) || affected.Contains(bottom))) return true;
         }
         foreach (var widget in _document.ThreeDWorkspaces.Select(value => (value.Y, value.Height))
-                     .Concat(_document.StatisticsWorkspaces.Select(value => (value.Y, value.Height))))
+                     .Concat(_document.StatisticsWorkspaces.Select(value => (value.Y, value.Height)))
+                     .Concat(_document.TextWidgets.Select(value => (value.Y, value.Height)))
+                     .Concat(_document.ImageWidgets.Select(value => (value.Y, value.Height))))
         {
             int top = PageIndexForY(widget.Y + 1);
             int bottom = PageIndexForY(widget.Y + widget.Height - 1);
@@ -958,6 +1244,33 @@ public partial class MainWindow : Window
             BoardScroller.ScrollToVerticalOffset((PageTop(page) + Board.Margin.Top) * _scale.ScaleY));
     }
 
+    private void RefreshPageList(int selectedPage = -1)
+    {
+        if (_document is null || PageList is null) return;
+        selectedPage = selectedPage < 0 ? CurrentPageIndex() :
+            System.Math.Clamp(selectedPage, 0, _document.PageCount - 1);
+        _suppressPageList = true;
+        try
+        {
+            if (_viewModel.Pages.Count != _document.PageCount)
+            {
+                _viewModel.Pages.Clear();
+                for (int page = 0; page < _document.PageCount; page++)
+                    _viewModel.Pages.Add(new PageListEntry(page));
+            }
+            PageList.SelectedItem = _viewModel.Pages.FirstOrDefault(value => value.Index == selectedPage);
+            PageList.ScrollIntoView(PageList.SelectedItem);
+            PageIndicatorText.Text = $"Page {selectedPage + 1} / {_document.PageCount}";
+        }
+        finally { _suppressPageList = false; }
+    }
+
+    private void PageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressPageList || PageList.SelectedItem is not PageListEntry page) return;
+        ScrollToPage(page.Index);
+    }
+
     private void AddPageBelow_Click(object sender, RoutedEventArgs e)
     {
         if (_document is null || _document.PageCount >= MaximumPages) return;
@@ -972,6 +1285,160 @@ public partial class MainWindow : Window
         RecordChange();
         ScrollToPage(insertAt);
         _viewModel.StatusText = $"Inserted page {insertAt + 1}";
+    }
+
+    private void DuplicateCurrentPage_Click(object sender, RoutedEventArgs e)
+    {
+        if (_document is null || _document.PageCount >= MaximumPages) return;
+        int sourcePage = CurrentPageIndex();
+        if (HasCrossPageContent(sourcePage, sourcePage))
+        {
+            _viewModel.StatusText = "Cannot duplicate a page while an object crosses its boundary";
+            return;
+        }
+
+        int insertAt = sourcePage + 1;
+        double span = PageHeight + PageGap;
+        var source = CapturePageContent(page => page == sourcePage);
+        long additionalAssetBytes = source.ImageIds
+            .Select(id => _document.ImageWidgets.FirstOrDefault(value => value.Id == id)?.AssetKey)
+            .Where(key => key is not null && _embeddedAssets.ContainsKey(key))
+            .Sum(key => _embeddedAssets[key!].LongLength);
+        if (_embeddedAssets.Values.Sum(value => value.LongLength) + additionalAssetBytes > 100_000_000)
+        {
+            _viewModel.StatusText = "Cannot duplicate page: embedded assets would exceed 100 MB";
+            return;
+        }
+        var sourcePoints = _document.Points
+            .Where(point => PageIndexForY(PositionOf(point).Y) == sourcePage).ToList();
+        var sourcePointIds = sourcePoints.Select(point => point.Id).ToHashSet();
+        if (sourcePoints.Any(point => point.Parents.Any(parent => !sourcePointIds.Contains(parent))))
+        {
+            _viewModel.StatusText = "Cannot duplicate a page with dependencies connected to another page";
+            return;
+        }
+
+        _autoPageAppendArmed = false;
+        var later = CapturePageContent(page => page >= insertAt);
+        TranslatePageContent(later, span);
+        _document.PageCount++;
+
+        var pointMap = sourcePoints.ToDictionary(point => point.Id, _ => Guid.NewGuid());
+        foreach (var original in sourcePoints)
+        {
+            var copy = original.Copy();
+            copy.Id = pointMap[original.Id];
+            copy.Y += span;
+            copy.Parents = original.Parents.Select(parent => pointMap[parent]).ToList();
+            copy.Trace = original.Trace.Select(value => new GeometryTracePoint { X = value.X, Y = value.Y + span }).ToList();
+            _document.Points.Add(copy);
+        }
+
+        var itemMap = new Dictionary<Guid, Guid>();
+        foreach (var original in _document.Geometry.Where(item =>
+                     item.PointIds.Count > 0 && item.PointIds.All(sourcePointIds.Contains)).ToList())
+        {
+            var copy = original.Copy();
+            copy.Id = Guid.NewGuid();
+            itemMap[original.Id] = copy.Id;
+            copy.PointIds = original.PointIds.Select(id => pointMap[id]).ToList();
+            copy.Trace = original.Trace.Select(value => new GeometryTracePoint { X = value.X, Y = value.Y + span }).ToList();
+            _document.Geometry.Add(copy);
+        }
+        foreach (Guid id in source.LegacyItemIds)
+        {
+            var original = _document.Geometry.FirstOrDefault(item => item.Id == id);
+            if (original is null) continue;
+            var copy = original.Copy();
+            copy.Id = Guid.NewGuid(); copy.Y1 += span; copy.Y2 += span;
+            itemMap[original.Id] = copy.Id;
+            _document.Geometry.Add(copy);
+        }
+
+        foreach (var original in _document.Groups.Where(group =>
+                     group.PointIds.All(sourcePointIds.Contains) && group.ItemIds.All(itemMap.ContainsKey)).ToList())
+        {
+            var copy = original.Copy();
+            copy.Id = Guid.NewGuid();
+            copy.PointIds = original.PointIds.Select(id => pointMap[id]).ToList();
+            copy.ItemIds = original.ItemIds.Select(id => itemMap[id]).ToList();
+            _document.Groups.Add(copy);
+        }
+
+        foreach (Guid id in source.GraphIds)
+        {
+            var original = _document.Graphs.FirstOrDefault(value => value.Id == id);
+            if (original is null) continue;
+            var copy = CloneGraphWithNewIds(original); copy.Y += span; _document.Graphs.Add(copy);
+        }
+        foreach (Guid id in source.ThreeDIds)
+        {
+            var original = _document.ThreeDWorkspaces.FirstOrDefault(value => value.Id == id);
+            if (original is null) continue;
+            var copy = original.Copy(); copy.Id = Guid.NewGuid(); copy.Y += span;
+            foreach (var item in copy.Objects) item.Id = Guid.NewGuid();
+            _document.ThreeDWorkspaces.Add(copy);
+        }
+        foreach (Guid id in source.StatisticsIds)
+        {
+            var original = _document.StatisticsWorkspaces.FirstOrDefault(value => value.Id == id);
+            if (original is null) continue;
+            var copy = original.Copy(); copy.Id = Guid.NewGuid(); copy.Y += span;
+            _document.StatisticsWorkspaces.Add(copy);
+        }
+        foreach (Guid id in source.TextIds)
+        {
+            var original = _document.TextWidgets.FirstOrDefault(value => value.Id == id);
+            if (original is null) continue;
+            var copy = original.Copy(); copy.Id = Guid.NewGuid(); copy.Y += span;
+            _document.TextWidgets.Add(copy);
+        }
+        foreach (Guid id in source.ImageIds)
+        {
+            var original = _document.ImageWidgets.FirstOrDefault(value => value.Id == id);
+            if (original is null || !_embeddedAssets.TryGetValue(original.AssetKey, out var bytes)) continue;
+            var copy = original.Copy(); copy.Id = Guid.NewGuid(); copy.Y += span;
+            string extension = Path.GetExtension(original.AssetKey);
+            copy.AssetKey = $"{Guid.NewGuid():N}{extension}";
+            _embeddedAssets[copy.AssetKey] = bytes.ToArray();
+            _document.ImageWidgets.Add(copy);
+        }
+
+        Board.Strokes.StrokesChanged -= OnStrokesChanged;
+        try
+        {
+            foreach (var stroke in source.Strokes)
+            {
+                var copy = stroke.Clone();
+                copy.Transform(new Matrix(1, 0, 0, 1, 0, span), true);
+                Board.Strokes.Add(copy);
+            }
+        }
+        finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
+
+        ClearGeometrySelection();
+        RenderNotebook();
+        RecordChange();
+        ScrollToPage(insertAt);
+        _viewModel.StatusText = $"Duplicated page {sourcePage + 1}";
+    }
+
+    private static GraphWidget CloneGraphWithNewIds(GraphWidget original)
+    {
+        var copy = original.Copy();
+        copy.Id = Guid.NewGuid();
+        var expressionMap = copy.Expressions.ToDictionary(value => value.Id, _ => Guid.NewGuid());
+        foreach (var expression in copy.Expressions) expression.Id = expressionMap[expression.Id];
+        foreach (var slider in copy.Sliders) slider.Id = Guid.NewGuid();
+        foreach (var analysis in copy.Analysis)
+        {
+            analysis.Id = Guid.NewGuid();
+            if (analysis.FirstExpressionId is Guid first && expressionMap.TryGetValue(first, out Guid mappedFirst))
+                analysis.FirstExpressionId = mappedFirst;
+            if (analysis.SecondExpressionId is Guid second && expressionMap.TryGetValue(second, out Guid mappedSecond))
+                analysis.SecondExpressionId = mappedSecond;
+        }
+        return copy;
     }
 
     private void DeleteCurrentPage_Click(object sender, RoutedEventArgs e)
@@ -1006,6 +1473,14 @@ public partial class MainWindow : Window
         _document.Graphs.RemoveAll(graph => PageIndexForY(graph.Y + graph.Height / 2) == page);
         _document.ThreeDWorkspaces.RemoveAll(widget => PageIndexForY(widget.Y + widget.Height / 2) == page);
         _document.StatisticsWorkspaces.RemoveAll(widget => PageIndexForY(widget.Y + widget.Height / 2) == page);
+        var removedAssets = _document.ImageWidgets
+            .Where(widget => PageIndexForY(widget.Y + widget.Height / 2) == page)
+            .Select(widget => widget.AssetKey).ToList();
+        _document.TextWidgets.RemoveAll(widget => PageIndexForY(widget.Y + widget.Height / 2) == page);
+        _document.ImageWidgets.RemoveAll(widget => PageIndexForY(widget.Y + widget.Height / 2) == page);
+        foreach (string key in removedAssets)
+            if (!_document.ImageWidgets.Any(widget => string.Equals(widget.AssetKey, key, StringComparison.OrdinalIgnoreCase)))
+                _embeddedAssets.Remove(key);
         _document.Geometry.RemoveAll(item => item.PointIds.Count == 0 &&
             PageIndexForY((item.Y1 + item.Y2) / 2) == page);
 
@@ -1075,8 +1550,87 @@ public partial class MainWindow : Window
         if (sender is Button { Tag: string value })
         {
             _penColor = (Color)ColorConverter.ConvertFromString(value);
+            SetTool(ToolMode.Pen);
             ApplyInkStyle();
+            _viewModel.StatusText = $"Pen color: {value}";
         }
+        else if (sender is MenuItem { Tag: string menuValue })
+        {
+            _penColor = (Color)ColorConverter.ConvertFromString(menuValue);
+            SetTool(ToolMode.Pen);
+            ApplyInkStyle();
+            _viewModel.StatusText = $"Pen color: {menuValue}";
+        }
+    }
+
+    private void PenThickness_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string value } ||
+            !double.TryParse(value, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double width)) return;
+        _penWidth = System.Math.Clamp(width, 1, 12);
+        SetTool(ToolMode.Pen);
+        ApplyInkStyle();
+        _viewModel.StatusText = $"Pen thickness: {_penWidth:0.#} px";
+    }
+
+    private void PenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        Color selectedColor = _penColor;
+        string[] colors = ["#1F2937", "#2563EB", "#7C3AED", "#059669", "#F59E0B", "#DC2626", "#FFFFFF"];
+        var palette = new UniformGrid { Columns = colors.Length, Margin = new Thickness(0, 8, 0, 16) };
+        var swatches = new List<Button>();
+        foreach (string hex in colors)
+        {
+            var swatch = new Button
+            {
+                Width = 40, Height = 40, Margin = new Thickness(3), Tag = hex,
+                Padding = new Thickness(0), BorderThickness = new Thickness(2),
+                BorderBrush = BrushOf(selectedColor == (Color)ColorConverter.ConvertFromString(hex) ? "#4F46E5" : "#E2E8F0"),
+                Content = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 24, Height = 24, Fill = BrushOf(hex),
+                    Stroke = BrushOf(hex == "#FFFFFF" ? "#CBD5E1" : hex), StrokeThickness = 1
+                }
+            };
+            swatch.Click += (_, _) =>
+            {
+                selectedColor = (Color)ColorConverter.ConvertFromString((string)swatch.Tag);
+                foreach (var item in swatches)
+                    item.BorderBrush = BrushOf(ReferenceEquals(item, swatch) ? "#4F46E5" : "#E2E8F0");
+            };
+            swatches.Add(swatch); palette.Children.Add(swatch);
+        }
+        var thickness = new Slider
+        {
+            Minimum = 1, Maximum = 12, Value = _penWidth,
+            TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 5, 0, 0)
+        };
+        var valueLabel = new TextBlock { Text = $"{_penWidth:0} px", HorizontalAlignment = HorizontalAlignment.Right };
+        thickness.ValueChanged += (_, _) => valueLabel.Text = $"{thickness.Value:0} px";
+        var ok = new Button { Content = "Apply", Width = 88, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Width = 88, IsCancel = true };
+        var dialog = new Window
+        {
+            Owner = this, Title = "Pen settings", Width = 430, Height = 310,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize, Background = Brushes.White
+        };
+        ok.Click += (_, _) => dialog.DialogResult = true;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+        buttons.Children.Add(cancel); buttons.Children.Add(ok);
+        var root = new StackPanel { Margin = new Thickness(22) };
+        root.Children.Add(new TextBlock { Text = "Pen colour", FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        root.Children.Add(palette);
+        var thicknessHeader = new Grid();
+        thicknessHeader.Children.Add(new TextBlock { Text = "Thickness", FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        thicknessHeader.Children.Add(valueLabel);
+        root.Children.Add(thicknessHeader); root.Children.Add(thickness); root.Children.Add(buttons);
+        dialog.Content = root;
+        if (dialog.ShowDialog() != true) return;
+        _penColor = selectedColor; _penWidth = thickness.Value;
+        SetTool(ToolMode.Pen); ApplyInkStyle();
+        _viewModel.StatusText = $"Pen updated • {_penWidth:0} px";
     }
 
     private void Undo_Click(object sender, RoutedEventArgs e) => Undo();
@@ -1099,9 +1653,24 @@ public partial class MainWindow : Window
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => SetZoom(_scale.ScaleX + 0.15);
     private void ZoomOut_Click(object sender, RoutedEventArgs e) => SetZoom(_scale.ScaleX - 0.15);
 
+    private void FitWidth_Click(object sender, RoutedEventArgs e)
+    {
+        double width = BoardScroller.ViewportWidth > 0 ? BoardScroller.ViewportWidth : ActualWidth - 300;
+        SetZoom((width - 84) / PageWidth);
+        ScrollToPage(CurrentPageIndex());
+    }
+
+    private void FitPage_Click(object sender, RoutedEventArgs e)
+    {
+        double width = BoardScroller.ViewportWidth > 0 ? BoardScroller.ViewportWidth : ActualWidth - 300;
+        double height = BoardScroller.ViewportHeight > 0 ? BoardScroller.ViewportHeight : ActualHeight - 160;
+        SetZoom(System.Math.Min((width - 84) / PageWidth, (height - 72) / PageHeight));
+        ScrollToPage(CurrentPageIndex());
+    }
+
     private void SetZoom(double value)
     {
-        value = System.Math.Clamp(value, 0.5, 2.5);
+        value = System.Math.Clamp(value, 0.25, 2.5);
         _scale.ScaleX = value;
         _scale.ScaleY = value;
         _viewModel.ZoomText = $"{value:P0}";
@@ -1117,6 +1686,7 @@ public partial class MainWindow : Window
     private void BoardScroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (_restoring || _document is null || e.ViewportHeight <= 0) return;
+        RefreshPageList(CurrentPageIndex());
         double previousOffset = _lastBoardVerticalOffset;
         _lastBoardVerticalOffset = e.VerticalOffset;
         double distanceFromEnd = e.ExtentHeight - e.ViewportHeight - e.VerticalOffset;
@@ -1155,12 +1725,17 @@ public partial class MainWindow : Window
             RenderNotebook();
             return;
         }
-        if (e.Key == Key.Delete && Keyboard.FocusedElement is not TextBoxBase)
+        if (e.Key is Key.Delete or Key.Back && Keyboard.FocusedElement is not TextBoxBase)
         {
             DeleteSelectedFigure();
             return;
         }
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control) return;
+        if (e.Key == Key.V && Keyboard.FocusedElement is not TextBoxBase)
+        {
+            e.Handled = PasteClipboardContent();
+            return;
+        }
         if (e.Key == Key.S)
         {
             e.Handled = true;

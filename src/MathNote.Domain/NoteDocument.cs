@@ -20,6 +20,59 @@ public sealed class NoteDocument
     public List<StatisticsWidget> StatisticsWorkspaces { get; set; } = new();
     public List<CasCell> CasCells { get; set; } = new();
     public List<GeometryGroup> Groups { get; set; } = new();
+    public List<TextWidget> TextWidgets { get; set; } = new();
+    public List<ImageWidget> ImageWidgets { get; set; } = new();
+}
+
+/// <summary>An editable rich-text annotation positioned in notebook coordinates.</summary>
+public sealed class TextWidget
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Text { get; set; } = "Text";
+    public double X { get; set; } = 120;
+    public double Y { get; set; } = 140;
+    public double Width { get; set; } = 280;
+    public double Height { get; set; } = 110;
+    public double FontSize { get; set; } = 22;
+    public string FontFamily { get; set; } = "Segoe UI";
+    public string Color { get; set; } = "#111827";
+    public string BackgroundColor { get; set; } = "#00FFFFFF";
+    public double Opacity { get; set; } = 1;
+    public bool IsBold { get; set; }
+    public bool IsItalic { get; set; }
+    public bool IsVisible { get; set; } = true;
+    public bool IsLocked { get; set; }
+
+    public TextWidget Copy() => new()
+    {
+        Id = Id, Text = Text, X = X, Y = Y, Width = Width, Height = Height,
+        FontSize = FontSize, FontFamily = FontFamily, Color = Color,
+        BackgroundColor = BackgroundColor, Opacity = Opacity,
+        IsBold = IsBold, IsItalic = IsItalic, IsVisible = IsVisible, IsLocked = IsLocked
+    };
+}
+
+/// <summary>An embedded raster image. Binary data lives in the package asset table.</summary>
+public sealed class ImageWidget
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Image";
+    public string AssetKey { get; set; } = "";
+    public string MimeType { get; set; } = "image/png";
+    public double X { get; set; } = 120;
+    public double Y { get; set; } = 140;
+    public double Width { get; set; } = 360;
+    public double Height { get; set; } = 240;
+    public double Opacity { get; set; } = 1;
+    public bool IsVisible { get; set; } = true;
+    public bool IsLocked { get; set; }
+
+    public ImageWidget Copy() => new()
+    {
+        Id = Id, Name = Name, AssetKey = AssetKey, MimeType = MimeType,
+        X = X, Y = Y, Width = Width, Height = Height,
+        Opacity = Opacity, IsVisible = IsVisible, IsLocked = IsLocked
+    };
 }
 
 public enum GeometryKind
@@ -311,10 +364,16 @@ public sealed class GeometryItem
     public double Y2 { get; set; }
     // When provided, the geometry follows its shared named points while dragging.
     public List<Guid> PointIds { get; set; } = new();
+    // Generated polygon sides are real selectable objects, but remain owned by
+    // their polygon so deleting the polygon can remove only its own sides.
+    public Guid? OwnerId { get; set; }
+    // Distinguishes migrated polygons from modern polygons whose sides may have
+    // intentionally been deleted by the user.
+    public bool PolygonEdgesInitialized { get; set; }
     public string Name { get; set; } = "";
     public string Expression { get; set; } = "";
-    public string Color { get; set; } = "#2563EB";
-    public string FillColor { get; set; } = "#2563EB";
+    public string Color { get; set; } = "#374151";
+    public string FillColor { get; set; } = "#374151";
     public double Opacity { get; set; } = 1;
     public bool ShowLabel { get; set; }
     public bool IsVisible { get; set; } = true;
@@ -329,6 +388,7 @@ public sealed class GeometryItem
     {
         Id = Id, Kind = Kind, X1 = X1, Y1 = Y1, X2 = X2, Y2 = Y2,
         PointIds = new List<Guid>(PointIds ?? new List<Guid>()),
+        OwnerId = OwnerId, PolygonEdgesInitialized = PolygonEdgesInitialized,
         Name = Name, Expression = Expression, Color = Color, FillColor = FillColor,
         Opacity = Opacity, ShowLabel = ShowLabel, IsVisible = IsVisible,
         IsLocked = IsLocked, ShowTrace = ShowTrace,
@@ -337,4 +397,7 @@ public sealed class GeometryItem
     };
 }
 
-public sealed record NoteSummary(Guid Id, string Title, DateTimeOffset UpdatedUtc);
+public sealed record NoteSummary(Guid Id, string Title, DateTimeOffset UpdatedUtc)
+{
+    public string UpdatedHanoiText => VietnamTime.Format(UpdatedUtc);
+}

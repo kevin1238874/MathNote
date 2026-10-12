@@ -5,7 +5,7 @@ Implementation status and phase gates are tracked in
 
 A **Windows-first, offline, continuous math notebook**. Open the app directly into ruled paper, write with a mouse/pen, scroll down to create the next page, or construct named, connected geometry on the paper.
 
-## v0.2 features
+## v0.5 features
 
 ### Paper notebook (Scrble-like workflow)
 - Starts directly on **page 1** of the most recent notebook, or creates a notebook on first launch.
@@ -73,6 +73,18 @@ GeoGebra code or branding. Degenerate constructions are rejected without corrupt
 - CAS, 3D and statistics data are stored in `.mathnote`, participate in undo/redo and move with
   their physical notebook page.
 
+### Notebook authoring (Phase 5)
+
+- Insert editable text boxes and embedded images directly on a page; select, move, resize, lock,
+  duplicate or delete them like other notebook objects.
+- Image bytes travel inside the `.mathnote` file, so imported notes do not depend on files left
+  behind on the original computer.
+- Use the sidebar page navigator, duplicate a complete page, and switch quickly between fit-page,
+  fit-width and manual zoom.
+- Text, images, page operations and embedded assets participate in undo/redo and autosave.
+- Export all PDF pages or enter a selection such as `1,3-5`; paste clipboard text/images with
+  `Ctrl+V`, and remove selected objects with either Delete or Backspace.
+
 ## Run from source on Windows
 
 Requirements: Windows 10/11, .NET 10 SDK. For Visual Studio, install the .NET Desktop Development workload.
@@ -84,7 +96,10 @@ dotnet restore MathNote.slnx
 dotnet run --project src/MathNote.Desktop/MathNote.Desktop.csproj
 ```
 
-The **Windows build** workflow checks release compilation and tests, and uploads an artifact named **MathNote-win-x64**. On the GitHub Actions run page, download that ZIP, extract **all** files, then run `MathNote.exe`. This self-contained portable version does not require the .NET SDK or hosting.
+The **Windows build** workflow checks release compilation and tests, then uploads both
+**MathNote-win-x64** (portable ZIP) and **MathNote-Setup** (Windows installer). Extract the complete
+portable ZIP before running `MathNote.exe`; it is self-contained and does not require the .NET SDK.
+Pushing a tag such as `v0.5.0` also creates a GitHub Release and attaches both downloads automatically.
 
 For local packaging:
 

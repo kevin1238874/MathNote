@@ -17,7 +17,9 @@ public sealed record GeometryDocumentState(
     IReadOnlyList<ThreeDWidget> ThreeDWorkspaces,
     IReadOnlyList<StatisticsWidget> StatisticsWorkspaces,
     IReadOnlyList<CasCell> CasCells,
-    IReadOnlyList<GeometryGroup> Groups)
+    IReadOnlyList<GeometryGroup> Groups,
+    IReadOnlyList<TextWidget> TextWidgets,
+    IReadOnlyList<ImageWidget> ImageWidgets)
 {
     public static GeometryDocumentState Capture(NoteDocument document)
     {
@@ -35,7 +37,9 @@ public sealed record GeometryDocumentState(
             (document.ThreeDWorkspaces ?? new List<ThreeDWidget>()).Select(value => value.Copy()).ToList(),
             (document.StatisticsWorkspaces ?? new List<StatisticsWidget>()).Select(value => value.Copy()).ToList(),
             (document.CasCells ?? new List<CasCell>()).Select(value => value.Copy()).ToList(),
-            (document.Groups ?? new List<GeometryGroup>()).Select(group => group.Copy()).ToList());
+            (document.Groups ?? new List<GeometryGroup>()).Select(group => group.Copy()).ToList(),
+            (document.TextWidgets ?? new List<TextWidget>()).Select(value => value.Copy()).ToList(),
+            (document.ImageWidgets ?? new List<ImageWidget>()).Select(value => value.Copy()).ToList());
     }
 
     public void Restore(NoteDocument document)
@@ -54,5 +58,7 @@ public sealed record GeometryDocumentState(
         document.StatisticsWorkspaces = StatisticsWorkspaces.Select(value => value.Copy()).ToList();
         document.CasCells = CasCells.Select(value => value.Copy()).ToList();
         document.Groups = Groups.Select(group => group.Copy()).ToList();
+        document.TextWidgets = TextWidgets.Select(value => value.Copy()).ToList();
+        document.ImageWidgets = ImageWidgets.Select(value => value.Copy()).ToList();
     }
 }

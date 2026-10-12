@@ -19,7 +19,7 @@ internal enum ToolMode
     Ellipse, Hyperbola, Parabola, ConicFivePoints,
     Angle, AngleGivenSize, Distance, Area, Perimeter, Slope, Radius, Circumference,
     ReflectLine, ReflectPoint, ReflectCircle, RotatePoint, TranslateVector, DilatePoint,
-    Locus
+    Locus, Text
 }
 
 internal static class ToolbarIconCatalog
@@ -90,7 +90,8 @@ internal static class ToolbarIconCatalog
             [ToolMode.ShowHideObject] = "show-hide-object",
             [ToolMode.ShowHideLabel] = "show-hide-label",
             [ToolMode.CopyVisualStyle] = "copy-visual-style",
-            [ToolMode.ViewDelete] = "delete"
+            [ToolMode.ViewDelete] = "delete",
+            [ToolMode.Text] = "graph-insert"
         };
 
     public static Image Create(string key, double size = 24)

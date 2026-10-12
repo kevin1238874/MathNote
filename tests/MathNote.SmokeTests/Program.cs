@@ -10,6 +10,12 @@ static void Equal(double expected, double actual)
         throw new Exception($"Expected {expected}; actual {actual}");
 }
 
+var utcSample = new DateTimeOffset(2026, 10, 12, 9, 39, 0, TimeSpan.Zero);
+if (VietnamTime.Format(utcSample) != "12/10/2026 16:39" ||
+    VietnamTime.ToHanoi(utcSample).Offset != TimeSpan.FromHours(7) ||
+    VietnamTime.NotebookTitle(utcSample) != "12/10/2026 16:39")
+    throw new Exception("Hanoi time conversion or notebook date naming failed.");
+
 Equal(4, ExpressionEvaluator.Compile("2+2")(0));
 Equal(1, ExpressionEvaluator.Compile("sin(pi/2)")(0));
 Equal(-4, ExpressionEvaluator.Compile("-x^2")(2));
@@ -393,6 +399,34 @@ var triangleSides = phaseOne.Geometry.Where(item => item.Kind == GeometryKind.Se
     item.PointIds.All(triangle.PointIds.Contains)).ToList();
 if (triangle.PointIds.Count != 3 || triangleSides.Count != 3 || phaseOne.Geometry.Count != 6)
     throw new Exception("The Phase 1 triangle workflow did not create selectable side objects.");
+if (!triangle.PolygonEdgesInitialized || triangleSides.Any(side => side.OwnerId != triangle.Id))
+    throw new Exception("Polygon sides were not linked to their owning polygon.");
+if (triangle.Color != GeometryConstructionService.DefaultShapeColor ||
+    triangle.FillColor != GeometryConstructionService.DefaultShapeFillColor ||
+    triangleSides.Any(side => side.Color != triangle.Color) ||
+    triangleA.Color == triangle.Color)
+    throw new Exception("Geometry defaults do not visually distinguish points, outlines, and fills.");
+
+var ownershipDocument = new NoteDocument();
+var ownershipConstruction = new GeometryConstructionService(ownershipDocument);
+var squareA = ownershipConstruction.AddFreePoint(0, 0);
+var squareB = ownershipConstruction.AddFreePoint(10, 0);
+var squareC = ownershipConstruction.AddFreePoint(10, 10);
+var squareD = ownershipConstruction.AddFreePoint(0, 10);
+var independentAB = ownershipConstruction.AddFigure(GeometryKind.Segment, [squareA.Id, squareB.Id]);
+var square = ownershipConstruction.AddPolygon([squareA.Id, squareB.Id, squareC.Id, squareD.Id]);
+var ownedSquareEdges = ownershipDocument.Geometry.Where(item => item.OwnerId == square.Id).ToList();
+if (ownedSquareEdges.Count != 4 || ownershipDocument.Geometry.Count != 6)
+    throw new Exception("A polygon did not create exactly one owned object per side.");
+var removedEdge = ownedSquareEdges[0];
+ownershipConstruction.DeleteFigures([removedEdge.Id]);
+if (!ownershipDocument.Geometry.Contains(square) || ownershipDocument.Geometry.Contains(removedEdge) ||
+    ownershipConstruction.EnsurePolygonEdges() != 0)
+    throw new Exception("Deleting one polygon side either deleted or silently rebuilt its polygon.");
+ownershipConstruction.DeleteFigures([square.Id]);
+if (ownershipDocument.Geometry.Any(item => item.Id == square.Id || item.OwnerId == square.Id) ||
+    !ownershipDocument.Geometry.Contains(independentAB) || ownershipDocument.Points.Count != 4)
+    throw new Exception("Deleting a polygon did not remove only its owned sides while preserving vertices.");
 var midpointPosition = GeometryEngine.Resolve(phaseOne, triangleMidpoint.Id);
 Equal(4, midpointPosition.X); Equal(0, midpointPosition.Y);
 var parallelStart = GeometryEngine.Resolve(phaseOne, parallel.PointIds[0]);
@@ -586,6 +620,16 @@ if (!GeometryDocumentIntegrity.Validate(brokenGraph)
         .Any(issue => issue.Contains("graph", StringComparison.OrdinalIgnoreCase)))
     throw new Exception("Invalid graph bounds were not detected.");
 
+if (!PageRangeParser.Parse("all", 6).SequenceEqual(new[] { 0, 1, 2, 3, 4, 5 }) ||
+    !PageRangeParser.Parse("1, 3-5, 3", 6).SequenceEqual(new[] { 0, 2, 3, 4 }))
+    throw new Exception("PDF page range parsing failed.");
+try
+{
+    PageRangeParser.Parse("2-7", 6);
+    throw new Exception("Out-of-range PDF pages were accepted.");
+}
+catch (FormatException) { }
+
 string temporaryRoot = Path.GetFullPath(Path.Combine(
     Path.GetTempPath(), "MathNote-SmokeTests", Guid.NewGuid().ToString("N")));
 string systemTemp = Path.GetFullPath(Path.GetTempPath());
@@ -620,8 +664,20 @@ try
     });
     persisted.StatisticsWorkspaces.Add(new StatisticsWidget { Data = "2,4,6", ChartKind = StatisticsChartKind.Histogram });
     persisted.CasCells.Add(new CasCell { Operation = "Factor", Input = "x^2-1", Output = "(x-1)(x+1)" });
+    persisted.TextWidgets.Add(new TextWidget
+    {
+        Text = "Embedded explanation", X = 90, Y = 120, Width = 310, Height = 90,
+        FontSize = 22, IsBold = true
+    });
+    const string assetKey = "sample.png";
+    byte[] imageAsset = [137, 80, 78, 71, 13, 10, 26, 10];
+    persisted.ImageWidgets.Add(new ImageWidget
+    {
+        Name = "Diagram", AssetKey = assetKey, X = 100, Y = 260, Width = 320, Height = 200
+    });
     byte[] ink = [1, 2, 3, 4, 5];
-    await store.SaveAsync(new NotePackage(persisted, ink));
+    await store.SaveAsync(new NotePackage(persisted, ink,
+        new Dictionary<string, byte[]> { [assetKey] = imageAsset }));
     NotePackage? loaded = await store.LoadAsync(persisted.Id);
     if (loaded is null || loaded.Document.Title != "Persistence test" ||
         loaded.Document.PageCount != 4 || loaded.Document.PaperStyle != PaperStyle.Dotted ||
@@ -632,6 +688,9 @@ try
         loaded.Document.Graphs[0].Sliders[0].Value != 2 ||
         loaded.Document.ThreeDWorkspaces.Count != 1 || loaded.Document.ThreeDWorkspaces[0].Objects.Count != 1 ||
         loaded.Document.StatisticsWorkspaces.Count != 1 || loaded.Document.CasCells.Count != 1 ||
+        loaded.Document.TextWidgets.Count != 1 || !loaded.Document.TextWidgets[0].IsBold ||
+        loaded.Document.ImageWidgets.Count != 1 || loaded.Assets is null ||
+        !loaded.Assets.TryGetValue(assetKey, out var loadedAsset) || !loadedAsset.SequenceEqual(imageAsset) ||
         !loaded.InkData.SequenceEqual(ink))
         throw new Exception("A saved notebook did not round-trip correctly.");
 
@@ -642,6 +701,9 @@ try
         throw new Exception("Import must create an independent notebook identity.");
     if ((await store.ListAsync()).Count != 2)
         throw new Exception("The notebook index did not track saved and imported notes.");
+    var datedNote = await new NoteService(store).CreateAsync();
+    if (datedNote.Document.Title != VietnamTime.NotebookTitle(datedNote.Document.CreatedUtc))
+        throw new Exception("New notebooks are not named from their Hanoi creation time.");
 }
 finally
 {

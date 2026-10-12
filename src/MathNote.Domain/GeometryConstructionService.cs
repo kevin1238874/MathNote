@@ -12,7 +12,10 @@ public enum LineRelationKind
 /// </summary>
 public sealed class GeometryConstructionService
 {
-    public const string DefaultColor = "#4F46E5";
+    public const string DefaultColor = "#374151";
+    public const string DefaultLineColor = "#374151";
+    public const string DefaultShapeColor = "#C26D3A";
+    public const string DefaultShapeFillColor = "#F1D8CA";
     public const string FreePointColor = "#2563EB";
     public const string ConstrainedPointColor = "#60A5FA";
     public const string DependentPointColor = "#52525B";
@@ -23,6 +26,20 @@ public sealed class GeometryConstructionService
         GeometryPointKind.PointOnLine or GeometryPointKind.PointOnCircle => ConstrainedPointColor,
         _ => DependentPointColor
     };
+
+    public static string DefaultFigureColor(GeometryKind kind) => kind switch
+    {
+        GeometryKind.Polygon or GeometryKind.Triangle or GeometryKind.Circle or
+            GeometryKind.Semicircle or GeometryKind.CircularArc or GeometryKind.CircularSector or
+            GeometryKind.Ellipse or GeometryKind.Hyperbola or GeometryKind.Parabola or GeometryKind.Conic =>
+            DefaultShapeColor,
+        _ => DefaultLineColor
+    };
+
+    public static string DefaultFigureFillColor(GeometryKind kind) =>
+        kind is GeometryKind.Polygon or GeometryKind.Triangle or GeometryKind.CircularSector
+            ? DefaultShapeFillColor
+            : DefaultFigureColor(kind);
 
     private readonly NoteDocument _document;
 
@@ -68,8 +85,8 @@ public sealed class GeometryConstructionService
             Kind = kind,
             PointIds = ids,
             Name = string.IsNullOrWhiteSpace(name) ? NextObjectName(kind) : name.Trim(),
-            Color = DefaultColor,
-            FillColor = DefaultColor
+            Color = DefaultFigureColor(kind),
+            FillColor = DefaultFigureFillColor(kind)
         };
         EnsureUniqueObjectName(item.Name);
         _document.Geometry.Add(item);
@@ -88,6 +105,7 @@ public sealed class GeometryConstructionService
         if (kind == GeometryKind.Triangle && ids.Count != 3)
             throw new InvalidDataException("A triangle needs exactly three vertices.");
         var polygon = AddFigure(kind, ids, name);
+        polygon.PolygonEdgesInitialized = true;
 
         // Polygon sides are first-class objects, like GeoGebra's a, b, c sides.
         // That lets users select, style, measure and construct a midpoint from an edge
@@ -95,17 +113,10 @@ public sealed class GeometryConstructionService
         for (int index = 0; index < ids.Count; index++)
         {
             Guid first = ids[index], second = ids[(index + 1) % ids.Count];
-            var existing = _document.Geometry.FirstOrDefault(item =>
-                item.Kind == GeometryKind.Segment && item.PointIds.Count == 2 &&
-                ((item.PointIds[0] == first && item.PointIds[1] == second) ||
-                 (item.PointIds[0] == second && item.PointIds[1] == first)));
-            if (existing is not null)
-            {
-                _document.Geometry.Remove(existing);
-                _document.Geometry.Add(existing);
-                continue;
-            }
-            AddFigure(GeometryKind.Segment, [first, second]);
+            var edge = AddFigure(GeometryKind.Segment, [first, second]);
+            edge.OwnerId = polygon.Id;
+            edge.Color = polygon.Color;
+            edge.FillColor = polygon.Color;
         }
         return polygon;
     }
@@ -116,26 +127,59 @@ public sealed class GeometryConstructionService
     /// </summary>
     public int EnsurePolygonEdges()
     {
-        int added = 0;
+        int changed = 0;
         foreach (var polygon in _document.Geometry
                      .Where(item => item.Kind is GeometryKind.Polygon or GeometryKind.Triangle)
                      .ToList())
         {
             var ids = polygon.PointIds;
             if (ids.Count < 3) continue;
+            if (polygon.PolygonEdgesInitialized) continue;
             for (int index = 0; index < ids.Count; index++)
             {
                 Guid first = ids[index], second = ids[(index + 1) % ids.Count];
-                bool exists = _document.Geometry.Any(item =>
+                var edge = _document.Geometry.LastOrDefault(item =>
+                    (item.OwnerId is null || item.OwnerId == polygon.Id) &&
                     item.Kind == GeometryKind.Segment && item.PointIds.Count == 2 &&
                     ((item.PointIds[0] == first && item.PointIds[1] == second) ||
                      (item.PointIds[0] == second && item.PointIds[1] == first)));
-                if (exists) continue;
-                AddFigure(GeometryKind.Segment, [first, second]);
-                added++;
+                if (edge is null)
+                {
+                    edge = AddFigure(GeometryKind.Segment, [first, second]);
+                    edge.Color = polygon.Color;
+                    edge.FillColor = polygon.Color;
+                }
+                edge.OwnerId = polygon.Id;
+                changed++;
             }
+            polygon.PolygonEdgesInitialized = true;
+            changed++;
         }
-        return added;
+        return changed;
+    }
+
+    public IReadOnlySet<Guid> ExpandOwnedFigureIds(IEnumerable<Guid> itemIds)
+    {
+        var result = itemIds.ToHashSet();
+        bool expanded;
+        do
+        {
+            expanded = false;
+            foreach (var child in _document.Geometry.Where(item =>
+                         item.OwnerId is Guid ownerId && result.Contains(ownerId)))
+                expanded |= result.Add(child.Id);
+        } while (expanded);
+        return result;
+    }
+
+    public int DeleteFigures(IEnumerable<Guid> itemIds)
+    {
+        var ids = ExpandOwnedFigureIds(itemIds);
+        var removed = _document.Geometry.Where(item => ids.Contains(item.Id)).ToList();
+        if (removed.Count == 0) return 0;
+        return _document.Geometry.RemoveAll(item => ids.Contains(item.Id) ||
+            (item.Kind == GeometryKind.Measurement && removed.Any(source =>
+                source.Kind != GeometryKind.Measurement && item.PointIds.SequenceEqual(source.PointIds))));
     }
 
     public GeometryPoint AddMidpoint(Guid first, Guid second)
@@ -413,14 +457,19 @@ public sealed class GeometryConstructionService
             duplicate.Y2 += offsetY;
             duplicate.IsLocked = false;
             duplicate.IsVisible = true;
+            duplicate.OwnerId = null;
             _document.Geometry.Add(duplicate);
             addedFigures.Add(duplicate);
             if (duplicate.Kind is GeometryKind.Polygon or GeometryKind.Triangle)
             {
+                duplicate.PolygonEdgesInitialized = true;
                 for (int index = 0; index < duplicate.PointIds.Count; index++)
                 {
                     var edge = AddFigure(GeometryKind.Segment,
                         [duplicate.PointIds[index], duplicate.PointIds[(index + 1) % duplicate.PointIds.Count]]);
+                    edge.OwnerId = duplicate.Id;
+                    edge.Color = duplicate.Color;
+                    edge.FillColor = duplicate.Color;
                     addedFigures.Add(edge);
                 }
             }
