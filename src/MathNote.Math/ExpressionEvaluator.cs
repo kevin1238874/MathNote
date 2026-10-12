@@ -2,27 +2,63 @@ using System.Globalization;
 
 namespace MathNote.Math;
 
-/// <summary>Small, offline, deterministic real-valued expression interpreter. Never evaluates C# or scripts.</summary>
+/// <summary>
+/// Offline, deterministic real-valued expression interpreter. It evaluates a small
+/// mathematical grammar only; it never compiles C#, invokes scripts, or performs I/O.
+/// </summary>
 public static class ExpressionEvaluator
 {
     public static Func<double, double> Compile(string expression)
     {
-        if (string.IsNullOrWhiteSpace(expression) || expression.Length > 256)
-            throw new FormatException("Expression must contain 1–256 characters.");
-        var parser = new Parser(expression);
-        var root = parser.Parse();
-        return x => root.Evaluate(x);
+        RealExpression compiled = CompileExpression(expression);
+        return x => compiled.Evaluate(x);
     }
 
-    private interface INode { double Evaluate(double x); }
-    private sealed record Constant(double Value) : INode { public double Evaluate(double x) => Value; }
-    private sealed record Variable : INode { public double Evaluate(double x) => x; }
-    private sealed record Negate(INode Inner) : INode { public double Evaluate(double x) => -Inner.Evaluate(x); }
+    public static RealExpression CompileExpression(string expression)
+    {
+        string normalized = Normalize(expression);
+        if (normalized.Length is < 1 or > 512)
+            throw new FormatException("Expression must contain 1–512 characters.");
+        var parser = new Parser(normalized);
+        INode root = parser.Parse();
+        return new RealExpression(root, parser.Variables);
+    }
+
+    private static string Normalize(string expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression)) return string.Empty;
+        string result = expression.Trim()
+            .Replace('−', '-').Replace('×', '*').Replace('÷', '/').Replace("π", "pi");
+        int equals = result.IndexOf('=');
+        if (equals >= 0)
+        {
+            string left = result[..equals].Trim();
+            if (left.Equals("y", StringComparison.OrdinalIgnoreCase) ||
+                left.StartsWith("f(", StringComparison.OrdinalIgnoreCase))
+                result = result[(equals + 1)..].Trim();
+        }
+        return result;
+    }
+
+    internal interface INode { double Evaluate(IReadOnlyDictionary<string, double> variables); }
+    private sealed record Constant(double Value) : INode
+    {
+        public double Evaluate(IReadOnlyDictionary<string, double> variables) => Value;
+    }
+    private sealed record Variable(string Name) : INode
+    {
+        public double Evaluate(IReadOnlyDictionary<string, double> variables) =>
+            variables.TryGetValue(Name, out double value) ? value : 0;
+    }
+    private sealed record Negate(INode Inner) : INode
+    {
+        public double Evaluate(IReadOnlyDictionary<string, double> variables) => -Inner.Evaluate(variables);
+    }
     private sealed record Binary(char Op, INode Left, INode Right) : INode
     {
-        public double Evaluate(double x)
+        public double Evaluate(IReadOnlyDictionary<string, double> variables)
         {
-            double a = Left.Evaluate(x), b = Right.Evaluate(x);
+            double a = Left.Evaluate(variables), b = Right.Evaluate(variables);
             return Op switch
             {
                 '+' => a + b,
@@ -34,23 +70,31 @@ public static class ExpressionEvaluator
             };
         }
     }
-    private sealed record Function(string Name, INode Argument) : INode
+    private sealed record Function(string Name, IReadOnlyList<INode> Arguments) : INode
     {
-        public double Evaluate(double x)
+        public double Evaluate(IReadOnlyDictionary<string, double> variables)
         {
-            double v = Argument.Evaluate(x);
+            double a = Arguments[0].Evaluate(variables);
             return Name switch
             {
-                "sin" => System.Math.Sin(v),
-                "cos" => System.Math.Cos(v),
-                "tan" => System.Math.Tan(v),
-                "sqrt" => System.Math.Sqrt(v),
-                "abs" => System.Math.Abs(v),
-                "ln" => System.Math.Log(v),
-                "log" => System.Math.Log10(v),
-                "exp" => System.Math.Exp(v),
-                "floor" => System.Math.Floor(v),
-                "ceil" => System.Math.Ceiling(v),
+                "sin" => System.Math.Sin(a),
+                "cos" => System.Math.Cos(a),
+                "tan" => System.Math.Tan(a),
+                "asin" => System.Math.Asin(a),
+                "acos" => System.Math.Acos(a),
+                "atan" => System.Math.Atan(a),
+                "sqrt" => System.Math.Sqrt(a),
+                "abs" => System.Math.Abs(a),
+                "ln" => System.Math.Log(a),
+                "log" => System.Math.Log10(a),
+                "exp" => System.Math.Exp(a),
+                "floor" => System.Math.Floor(a),
+                "ceil" => System.Math.Ceiling(a),
+                "round" => System.Math.Round(a),
+                "sign" => System.Math.Sign(a),
+                "min" => System.Math.Min(a, Arguments[1].Evaluate(variables)),
+                "max" => System.Math.Max(a, Arguments[1].Evaluate(variables)),
+                "pow" => System.Math.Pow(a, Arguments[1].Evaluate(variables)),
                 _ => double.NaN
             };
         }
@@ -58,12 +102,18 @@ public static class ExpressionEvaluator
 
     private sealed class Parser(string text)
     {
-        private int _index;
-        private char Current => _index < text.Length ? text[_index] : '\0';
-        private void SkipWhitespace()
+        private static readonly HashSet<string> OneArgumentFunctions = new(StringComparer.OrdinalIgnoreCase)
         {
-            while (char.IsWhiteSpace(Current)) _index++;
-        }
+            "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs", "ln", "log",
+            "exp", "floor", "ceil", "round", "sign"
+        };
+        private static readonly HashSet<string> TwoArgumentFunctions = new(StringComparer.OrdinalIgnoreCase)
+            { "min", "max", "pow" };
+        private int _index;
+        public HashSet<string> Variables { get; } = new(StringComparer.OrdinalIgnoreCase);
+        private char Current => _index < text.Length ? text[_index] : '\0';
+
+        private void SkipWhitespace() { while (char.IsWhiteSpace(Current)) _index++; }
 
         private bool Take(char symbol)
         {
@@ -75,7 +125,7 @@ public static class ExpressionEvaluator
 
         public INode Parse()
         {
-            var node = Addition();
+            INode node = Addition();
             SkipWhitespace();
             if (Current != '\0') throw Error("Unexpected character");
             return node;
@@ -83,7 +133,7 @@ public static class ExpressionEvaluator
 
         private INode Addition()
         {
-            var node = Multiplication();
+            INode node = Multiplication();
             while (true)
             {
                 if (Take('+')) node = new Binary('+', node, Multiplication());
@@ -94,13 +144,20 @@ public static class ExpressionEvaluator
 
         private INode Multiplication()
         {
-            var node = Unary();
+            INode node = Unary();
             while (true)
             {
                 if (Take('*')) node = new Binary('*', node, Unary());
                 else if (Take('/')) node = new Binary('/', node, Unary());
+                else if (StartsPrimary()) node = new Binary('*', node, Unary());
                 else return node;
             }
+        }
+
+        private bool StartsPrimary()
+        {
+            SkipWhitespace();
+            return Current == '(' || Current == '.' || char.IsDigit(Current) || char.IsLetter(Current) || Current == '_';
         }
 
         private INode Unary()
@@ -112,7 +169,7 @@ public static class ExpressionEvaluator
 
         private INode Power()
         {
-            var left = Primary();
+            INode left = Primary();
             return Take('^') ? new Binary('^', left, Unary()) : left;
         }
 
@@ -121,7 +178,7 @@ public static class ExpressionEvaluator
             SkipWhitespace();
             if (Take('('))
             {
-                var inside = Addition();
+                INode inside = Addition();
                 if (!Take(')')) throw Error("Missing closing parenthesis");
                 return inside;
             }
@@ -129,12 +186,19 @@ public static class ExpressionEvaluator
             if (char.IsDigit(Current) || Current == '.')
             {
                 int start = _index;
-                while (char.IsDigit(Current) || Current == '.') _index++;
-                if (Current == 'e' || Current == 'E')
+                bool dot = false;
+                while (char.IsDigit(Current) || (!dot && Current == '.'))
+                {
+                    if (Current == '.') dot = true;
+                    _index++;
+                }
+                if (Current is 'e' or 'E')
                 {
                     _index++;
                     if (Current is '+' or '-') _index++;
+                    int exponentStart = _index;
                     while (char.IsDigit(Current)) _index++;
+                    if (exponentStart == _index) throw Error("Invalid exponent");
                 }
                 if (!double.TryParse(text[start.._index], NumberStyles.Float,
                         CultureInfo.InvariantCulture, out double value))
@@ -142,25 +206,56 @@ public static class ExpressionEvaluator
                 return new Constant(value);
             }
 
-            if (char.IsLetter(Current))
+            if (char.IsLetter(Current) || Current == '_')
             {
                 int start = _index;
-                while (char.IsLetter(Current)) _index++;
+                while (char.IsLetterOrDigit(Current) || Current == '_') _index++;
                 string identifier = text[start.._index].ToLowerInvariant();
-                if (identifier == "x") return new Variable();
                 if (identifier == "pi") return new Constant(System.Math.PI);
                 if (identifier == "e") return new Constant(System.Math.E);
-                if (!new[] { "sin", "cos", "tan", "sqrt", "abs", "ln", "log", "exp", "floor", "ceil" }
-                        .Contains(identifier))
-                    throw Error($"Unknown function or identifier '{identifier}'");
+                if (!OneArgumentFunctions.Contains(identifier) && !TwoArgumentFunctions.Contains(identifier))
+                {
+                    SkipWhitespace();
+                    if (Current == '(') throw Error($"Unknown function '{identifier}'");
+                    Variables.Add(identifier);
+                    return new Variable(identifier);
+                }
                 if (!Take('(')) throw Error($"Expected '(' after {identifier}");
-                var arg = Addition();
+                var arguments = new List<INode> { Addition() };
+                if (Take(',')) arguments.Add(Addition());
                 if (!Take(')')) throw Error("Missing closing parenthesis");
-                return new Function(identifier, arg);
+                int expected = TwoArgumentFunctions.Contains(identifier) ? 2 : 1;
+                if (arguments.Count != expected)
+                    throw Error($"{identifier} expects {expected} argument(s)");
+                return new Function(identifier, arguments);
             }
-            throw Error("Expected number, x, function or '('");
+            throw Error("Expected a number, variable, function, or '('");
         }
 
         private FormatException Error(string message) => new($"{message} at position {_index + 1}.");
     }
+}
+
+public sealed class RealExpression
+{
+    private readonly ExpressionEvaluator.INode _root;
+
+    internal RealExpression(ExpressionEvaluator.INode root, IEnumerable<string> variables)
+    {
+        _root = root;
+        Variables = variables.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public IReadOnlyList<string> Variables { get; }
+
+    public double Evaluate(double x, IReadOnlyDictionary<string, double>? parameters = null)
+    {
+        var values = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["x"] = x };
+        if (parameters is not null)
+            foreach (var pair in parameters) values[pair.Key] = pair.Value;
+        return _root.Evaluate(values);
+    }
+
+    public double Evaluate(IReadOnlyDictionary<string, double> variables) =>
+        _root.Evaluate(variables);
 }

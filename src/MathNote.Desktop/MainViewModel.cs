@@ -12,6 +12,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _zoomText = "100%";
 
     public ObservableCollection<NoteSummary> Notes { get; } = new();
+    public ObservableCollection<GeometryObjectListEntry> Objects { get; } = new();
 
     public string StatusText
     {
@@ -28,4 +29,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed([CallerMemberName] string? property = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+}
+
+public sealed record GeometryObjectListEntry(
+    Guid Id, bool IsPoint, string Name, string Kind, bool IsVisible, bool IsLocked)
+{
+    public string VisibilityGlyph => IsVisible ? "●" : "○";
+    public string LockGlyph => IsLocked ? "🔒" : "○";
 }

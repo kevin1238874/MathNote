@@ -102,7 +102,11 @@ public sealed class LocalNoteStore : INoteStore
         var document = await JsonSerializer.DeserializeAsync<NoteDocument>(
             metadataStream, JsonOptions, cancellationToken) ??
             throw new InvalidDataException("Invalid note manifest.");
+        document.Points ??= new List<GeometryPoint>();
         document.Geometry ??= new List<GeometryItem>();
+        foreach (var point in document.Points) point.Parents ??= new List<Guid>();
+        foreach (var item in document.Geometry) item.PointIds ??= new List<Guid>();
+        GeometryDocumentIntegrity.ValidateOrThrow(document);
         using var inkStream = ink.Open();
         using var bytes = new MemoryStream();
         await inkStream.CopyToAsync(bytes, cancellationToken);
@@ -114,6 +118,7 @@ public sealed class LocalNoteStore : INoteStore
         ArgumentNullException.ThrowIfNull(package);
         if (package.InkData.Length > 100_000_000)
             throw new InvalidDataException("Ink data exceeds 100 MB.");
+        GeometryDocumentIntegrity.ValidateOrThrow(package.Document);
         await _writeGate.WaitAsync(cancellationToken);
         try
         {

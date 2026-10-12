@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Đổ bóng nhẹ chuẩn Fluent Design -->
+    <filter id="soft-shadow" x="-10%" y="-10%" width="120%" height="125%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="24" stdDeviation="32" flood-color="#0F172A" flood-opacity="0.12" />
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#4F46E5" flood-opacity="0.08" />
+    </filter>
+
+    <!-- Gradient bề mặt giấy ghi chú -->
+    <linearGradient id="sheet-surface" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F8FAFC" />
+    </linearGradient>
+
+    <!-- Gradient viền trang giấy -->
+    <linearGradient id="sheet-border" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.5" />
+    </linearGradient>
+
+    <!-- Gradient nét vẽ M-Parabola: Indigo -> Blue -> Cyan -->
+    <linearGradient id="math-stroke" x1="15%" y1="80%" x2="85%" y2="20%">
+      <stop offset="0%" stop-color="#4338CA" />
+      <stop offset="35%" stop-color="#4F46E5" />
+      <stop offset="70%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+
+    <!-- Gradient các điểm neo hình học -->
+    <linearGradient id="node-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Lớp nền: Squircle trang sổ (Safe margin 140px ~ 13.7%) -->
+  <rect x="140" y="140" width="744" height="744" rx="168" ry="168" 
+        fill="url(#sheet-surface)" 
+        stroke="url(#sheet-border)" 
+        stroke-width="3" 
+        filter="url(#soft-shadow)" />
+
+  <!-- Họa tiết chấm lưới toán học mờ (Subtle Dot Grid) -->
+  <g fill="#94A3B8" opacity="0.18">
+    <circle cx="280" cy="280" r="4" />
+    <circle cx="400" cy="280" r="4" />
+    <circle cx="520" cy="280" r="4" />
+    <circle cx="640" cy="280" r="4" />
+    <circle cx="760" cy="280" r="4" />
+    
+    <circle cx="280" cy="400" r="4" />
+    <circle cx="400" cy="400" r="4" />
+    <circle cx="520" cy="400" r="4" />
+    <circle cx="640" cy="400" r="4" />
+    <circle cx="760" cy="400" r="4" />
+    
+    <circle cx="280" cy="520" r="4" />
+    <circle cx="400" cy="520" r="4" />
+    <circle cx="520" cy="520" r="4" />
+    <circle cx="640" cy="520" r="4" />
+    <circle cx="760" cy="520" r="4" />
+  </g>
+
+  <!-- Nét bút: Bắt đầu từ chân chữ M, uốn sóng chữ M và vuốt thành Parabol hướng lên -->
+  <path d="M 276 680 
+           C 276 680, 290 410, 368 410 
+           C 420 410, 442 570, 480 570 
+           C 518 570, 544 330, 616 330 
+           C 684 330, 680 660, 770 660
+           C 820 660, 846 480, 860 380"
+        fill="none" 
+        stroke="url(#math-stroke)" 
+        stroke-width="54" 
+        stroke-linecap="round" 
+        stroke-linejoin="round" />
+
+  <!-- 3 điểm nút hình học động (Dynamic Geometry Points) -->
+  <!-- Điểm 1: Đỉnh thứ nhất chữ M -->
+  <circle cx="368" cy="410" r="22" fill="#FFFFFF" filter="url(#soft-shadow)" />
+  <circle cx="368" cy="410" r="16" fill="url(#node-gradient)" />
+
+  <!-- Điểm 2: Đỉnh chính (Cực đại) -->
+  <circle cx="616" cy="330" r="26" fill="#FFFFFF" filter="url(#soft-shadow)" />
+  <circle cx="616" cy="330" r="19" fill="#4F46E5" />
+
+  <!-- Điểm 3: Điểm đáy đồ thị Parabol (Cực tiểu) -->
+  <circle cx="770" cy="660" r="22" fill="#FFFFFF" filter="url(#soft-shadow)" />
+  <circle cx="770" cy="660" r="16" fill="#06B6D4" />
+</svg>

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace MathNote.Desktop;
@@ -7,6 +8,44 @@ namespace MathNote.Desktop;
 public partial class App : System.Windows.Application
 {
     public App() => DispatcherUnhandledException += OnDispatcherUnhandledException;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        try
+        {
+            TraceStartup("OnStartup begin");
+            MainWindow = new MainWindow();
+            TraceStartup("MainWindow constructed");
+            _ = new WindowInteropHelper(MainWindow).EnsureHandle();
+            TraceStartup("Window handle created");
+            MainWindow.Show();
+            TraceStartup("Window shown");
+            MainWindow.WindowState = WindowState.Normal;
+            MainWindow.Activate();
+            TraceStartup("OnStartup complete");
+        }
+        catch (Exception exception)
+        {
+            WriteError(exception);
+            MessageBox.Show(
+                $"MathNote could not start. Details were saved to:\n{ErrorLogPath}\n\n{exception.Message}",
+                "MathNote", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(-1);
+        }
+    }
+
+    internal static void TraceStartup(string message)
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("MATHNOTE_STARTUP_TRACE"), "1",
+                StringComparison.Ordinal)) return;
+        try
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MathNote-startup-trace.log");
+            File.AppendAllText(path, $"[{DateTimeOffset.Now:O}] pid={Environment.ProcessId} {message}\n");
+        }
+        catch { }
+    }
 
     private static string ErrorLogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

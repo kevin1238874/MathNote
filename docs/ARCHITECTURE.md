@@ -29,5 +29,27 @@ An optional future **bundled offline JSXGraph** adapter could provide more compl
 
 - Page width is fixed; zoom is a view transform, not page reflow.
 - Object hit testing for geometry is implemented manually; stylus GUI behavior requires a Windows pen test.
-- Graph authoring is currently paused; preserved graph items can be restored in a later UI iteration.
+- Graphs are first-class `GraphWidget` objects. Expression parsing and numerical analysis live in
+  `MathNote.Math`; graph interaction/rendering lives in `GraphInteraction.cs`; graph data persists
+  with the notebook and participates in snapshot undo.
 - UI automation tests and large file robustness need additional work.
+
+## Phase 4 math workspaces
+
+Graphs, 3D views and statistics charts are first-class workspace models positioned in the same
+continuous notebook coordinate system as ink and geometry. CAS history is document-level. The
+WPF renderers and pointer workflows live in `GraphInteraction.cs` and
+`AdvancedWorkspaceInteraction.cs`; the persisted model never stores WPF or third-party AST types.
+
+Deterministic engines remain UI-independent:
+
+- `GraphComputationService`: sampling, roots, pairwise intersections, extrema, derivatives,
+  integrals, inflections, asymptotes and value tables;
+- `StatisticsService`: parsing, descriptive statistics, histograms, linear regression and
+  Normal/Binomial distributions;
+- `ThreeDMath`: vector operations, projection, line-plane intersection and point-plane distance;
+- `CasService`: a narrow AngouriMath facade returning plain text and LaTeX strings.
+
+Compiled graph expressions are held in a bounded process cache. All Phase 4 collections are
+deep-copied by document snapshots, translated by page operations, validated before persistence
+and normalized when older files omit newly introduced fields.

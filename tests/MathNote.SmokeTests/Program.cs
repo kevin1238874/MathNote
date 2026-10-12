@@ -1,5 +1,8 @@
+using MathNote.Application;
 using MathNote.Domain;
+using MathNote.Infrastructure;
 using MathNote.Math;
+using Microsoft.Data.Sqlite;
 
 static void Equal(double expected, double actual)
 {
@@ -13,6 +16,79 @@ Equal(-4, ExpressionEvaluator.Compile("-x^2")(2));
 Equal(512, ExpressionEvaluator.Compile("2^3^2")(0));
 Equal(3, ExpressionEvaluator.Compile("sqrt(9)")(0));
 Equal(10, ExpressionEvaluator.Compile("log(100) + ln(e^8)")(0));
+Equal(7, ExpressionEvaluator.Compile("y = 2x + 3")(2));
+var parameterExpression = ExpressionEvaluator.CompileExpression("a*x^2+b");
+Equal(13, parameterExpression.Evaluate(2, new Dictionary<string, double> { ["a"] = 3, ["b"] = 1 }));
+Equal(12, GraphComputationService.Derivative(ExpressionEvaluator.CompileExpression("x^3"), 2));
+Equal(8.0 / 3.0, GraphComputationService.Integral(
+    ExpressionEvaluator.CompileExpression("x^2"), 0, 2));
+var quadraticRoots = GraphComputationService.Roots(
+    ExpressionEvaluator.CompileExpression("x^2-4"), -5, 5);
+if (quadraticRoots.Count != 2 || System.Math.Abs(quadraticRoots[0].X + 2) > 0.01 ||
+    System.Math.Abs(quadraticRoots[1].X - 2) > 0.01)
+    throw new Exception("Graph root solver returned incorrect roots.");
+var touchingRoot = GraphComputationService.Roots(
+    ExpressionEvaluator.CompileExpression("x^2"), -2.04, 1.33);
+if (touchingRoot.Count != 1 || System.Math.Abs(touchingRoot[0].X) > 1e-5)
+    throw new Exception("Graph root solver missed the even-multiplicity root of x^2.");
+var touchingIntersection = GraphComputationService.Intersections(
+    ExpressionEvaluator.CompileExpression("x^2"), ExpressionEvaluator.CompileExpression("0"), -2.04, 1.33);
+if (touchingIntersection.Count != 1 || System.Math.Abs(touchingIntersection[0].X) > 1e-5)
+    throw new Exception("Graph intersection solver missed a tangential intersection.");
+var asymptote = GraphComputationService.Sample(
+    ExpressionEvaluator.CompileExpression("1/x"), -5, 5, -5, 5, pixelWidth: 500);
+if (asymptote.Segments.Count < 2 || asymptote.Segments.Any(segment =>
+        segment.Any(point => point.X < 0) && segment.Any(point => point.X > 0)))
+    throw new Exception("Graph sampler connected across an asymptote.");
+var exactHalf = CasService.Execute(CasOperation.Simplify, "1/3+1/6");
+if (!exactHalf.Text.Replace(" ", "").Contains("1/2", StringComparison.Ordinal))
+    throw new Exception($"CAS lost exact fraction arithmetic: {exactHalf.Text}");
+var expanded = CasService.Execute(CasOperation.Expand, "(x+1)^2");
+if (!expanded.Text.Contains("x", StringComparison.OrdinalIgnoreCase))
+    throw new Exception("CAS expansion failed.");
+var factored = CasService.Execute(CasOperation.Factor, "x^2-1");
+if (string.IsNullOrWhiteSpace(factored.Text)) throw new Exception("CAS factorization failed.");
+var solvedEquation = CasService.Execute(CasOperation.Solve, "x^2=4", "x");
+if (!solvedEquation.Text.Contains("2", StringComparison.Ordinal)) throw new Exception("CAS equation solving failed.");
+var derivative = CasService.Execute(CasOperation.Differentiate, "x^3", "x");
+if (!derivative.Text.Contains("3", StringComparison.Ordinal))
+    throw new Exception("CAS symbolic differentiation failed.");
+var integrated = CasService.Execute(CasOperation.Integrate, "2*x", "x");
+if (!integrated.Text.Contains("x", StringComparison.OrdinalIgnoreCase)) throw new Exception("CAS symbolic integration failed.");
+var substituted = CasService.Execute(CasOperation.Substitute, "x^2+1", "x", "3");
+if (!substituted.Text.Contains("10", StringComparison.Ordinal)) throw new Exception("CAS substitution failed.");
+var evaluated = CasService.Execute(CasOperation.Evaluate, "sqrt(2)");
+if (string.IsNullOrWhiteSpace(evaluated.Text)) throw new Exception("CAS numerical evaluation failed.");
+var solvedSystem = CasService.SolveSystem(["x+y=3", "x-y=1"], ["x", "y"]);
+if (string.IsNullOrWhiteSpace(solvedSystem.Text)) throw new Exception("CAS system solving failed.");
+var determinant = CasService.Matrix("[[1,2],[3,4]]", "determinant");
+if (!determinant.Text.Contains("-2", StringComparison.Ordinal))
+    throw new Exception("CAS determinant failed.");
+var cross = CasService.Vector("1,0,0", "0,1,0", "cross");
+if (!cross.Text.Replace(" ", "").Contains("[0,0,1]", StringComparison.Ordinal))
+    throw new Exception($"CAS vector cross product failed: {cross.Text}");
+
+var stats = StatisticsService.Describe(StatisticsService.ParseSeries("1,2,3,4,5"));
+Equal(3, stats.Mean); Equal(3, stats.Median); Equal(System.Math.Sqrt(2.5), stats.StandardDeviation);
+var regression = StatisticsService.Regress(StatisticsService.ParsePairs("0,1\n1,3\n2,5"));
+Equal(2, regression.Slope); Equal(1, regression.Intercept); Equal(1, regression.RSquared);
+Equal(0.5, StatisticsService.NormalCdf(0));
+Equal(0.375, StatisticsService.BinomialPmf(2, 3, 0.5));
+
+var projected = ThreeDMath.Project(new Vector3D(1, 0, 0), 0, 0, 10, 100, 100);
+Equal(110, projected.X); Equal(100, projected.Y);
+var linePlane = ThreeDMath.IntersectLinePlane(new Vector3D(0, 0, -2), new Vector3D(0, 0, 1),
+    new Vector3D(0, 0, 0), new Vector3D(0, 0, 1));
+if (linePlane is not Vector3D intersection3D) throw new Exception("3D line-plane intersection failed.");
+Equal(0, intersection3D.Z);
+Equal(3, ThreeDMath.DistancePointPlane(new Vector3D(0, 0, 3), new Vector3D(0, 0, 0), new Vector3D(0, 0, 1)));
+
+var table = GraphComputationService.ValueTable(ExpressionEvaluator.CompileExpression("x^2"), -1, 1, 1);
+if (table.Count != 3 || System.Math.Abs(table[1].Y) > 1e-9) throw new Exception("Graph value table failed.");
+var inflections = GraphComputationService.InflectionPoints(ExpressionEvaluator.CompileExpression("x^3"), -3, 3);
+if (!inflections.Any(point => System.Math.Abs(point.X) < 0.02)) throw new Exception("Graph inflection detection failed.");
+var verticalAsymptotes = GraphComputationService.VerticalAsymptotes(ExpressionEvaluator.CompileExpression("1/x"), -3, 3);
+if (!verticalAsymptotes.Any(value => System.Math.Abs(value) < 0.02)) throw new Exception("Graph asymptote detection failed.");
 var original = new GeometryItem { Kind = GeometryKind.Segment, X2 = 123 };
 var copy = original.Copy();
 copy.X2 = 789;
@@ -53,6 +129,21 @@ if (notebook.PageCount != 3 || notebook.LayoutVersion != 2 || notebook.PaperStyl
     throw new Exception("Notebook metadata was changed.");
 if ((int)GeometryKind.Line != 6 || (int)GeometryKind.Ray != 7)
     throw new Exception("Geometry kind IDs must remain stable for saved notebooks.");
+if ((int)PaperStyle.Dotted != 3 || (int)PaperStyle.Dark != 4)
+    throw new Exception("Paper style IDs must remain stable for saved notebooks.");
+
+var paperHistory = new NoteDocument
+{
+    Title = "Paper history", PageCount = 3, PaperStyleVersion = 3,
+    PaperStyle = PaperStyle.Dark, ShowGrid = true
+};
+var paperSnapshot = GeometryDocumentState.Capture(paperHistory);
+paperHistory.PageCount = 1;
+paperHistory.PaperStyle = PaperStyle.Plain;
+paperSnapshot.Restore(paperHistory);
+if (paperHistory.PageCount != 3 || paperHistory.PaperStyleVersion != 3 ||
+    paperHistory.PaperStyle != PaperStyle.Dark || !paperHistory.ShowGrid)
+    throw new Exception("Page count and extended paper style did not survive history restore.");
 
 var construction = new NoteDocument { LayoutVersion = 2, PaperStyleVersion = 2, PaperStyle = PaperStyle.Grid };
 var p1 = new GeometryPoint { Label = "A", X = 0, Y = 0, Size = 15, ShowLabel = false };
@@ -83,11 +174,13 @@ Equal(8.0 / 3, g.X);
 var polygon = new GeometryItem
 {
     Kind = GeometryKind.Polygon, Name = "Polygon 1", Opacity = 0.4,
-    FillColor = "#DC2626", ShowLabel = true, PointIds = new() { p1.Id, centroid.Id, p3.Id }
+    FillColor = "#DC2626", ShowLabel = true, IsLocked = true,
+    PointIds = new() { p1.Id, centroid.Id, p3.Id }
 };
 var polygonCopy = polygon.Copy();
 if (polygonCopy.Name != polygon.Name || polygonCopy.Opacity != polygon.Opacity ||
-    polygonCopy.FillColor != polygon.FillColor || !polygonCopy.ShowLabel || polygonCopy.PointIds.Count != 3 ||
+    polygonCopy.FillColor != polygon.FillColor || !polygonCopy.ShowLabel || !polygonCopy.IsLocked ||
+    polygonCopy.PointIds.Count != 3 ||
     construction.PaperStyle != PaperStyle.Grid)
     throw new Exception("Styled geometry or paper settings were not preserved.");
 
@@ -133,4 +226,427 @@ var q = GeometryEngine.Resolve(construction, parallelHelper.Id);
 Equal(12, q.X); Equal(13, q.Y);
 var r = GeometryEngine.Resolve(construction, perpendicularHelper.Id);
 Equal(-8, r.X); Equal(13, r.Y);
+
+var onLine = new GeometryPoint
+{
+    Label = "S", Kind = GeometryPointKind.PointOnLine,
+    Parents = new() { lineA.Id, lineB.Id }, Parameter1 = 0.25
+};
+var circleEdge = new GeometryPoint { Label = "U", X = 10, Y = 0 };
+var onCircle = new GeometryPoint
+{
+    Label = "V", Kind = GeometryPointKind.PointOnCircle,
+    Parents = new() { lineA.Id, circleEdge.Id }, Parameter1 = System.Math.PI / 2
+};
+var regularVertex = new GeometryPoint
+{
+    Label = "W", Kind = GeometryPointKind.RegularPolygonVertex,
+    Parents = new() { lineA.Id, circleEdge.Id }, Parameter1 = 2, Parameter2 = 4
+};
+var angleHelper = new GeometryPoint
+{
+    Label = "Y", Kind = GeometryPointKind.AngleBisectorHelper,
+    Parents = new() { circleEdge.Id, lineA.Id, lineC.Id }, IsVisible = false
+};
+var reflected = new GeometryPoint
+{
+    Label = "Z", Kind = GeometryPointKind.ReflectInLine,
+    Parents = new() { through.Id, lineA.Id, lineC.Id }
+};
+construction.Points.AddRange(new[] { onLine, circleEdge, onCircle, regularVertex, angleHelper, reflected });
+var s = GeometryEngine.Resolve(construction, onLine.Id);
+Equal(2.5, s.X); Equal(2.5, s.Y);
+var v = GeometryEngine.Resolve(construction, onCircle.Id);
+Equal(0, v.X); Equal(10, v.Y);
+var w = GeometryEngine.Resolve(construction, regularVertex.Id);
+Equal(10, w.X); Equal(10, w.Y);
+var y = GeometryEngine.Resolve(construction, angleHelper.Id);
+Equal(1, y.X); Equal(1, y.Y);
+var z = GeometryEngine.Resolve(construction, reflected.Id);
+Equal(-2, z.X); Equal(3, z.Y);
+if (angleHelper.Copy().IsVisible)
+    throw new Exception("Construction-helper visibility was not copied.");
+
+var transformDocument = new NoteDocument();
+var transformSource = new GeometryPoint { Label = "A", X = 2, Y = 3 };
+var transformCenter = new GeometryPoint { Label = "B", X = 1, Y = 1 };
+var vectorStart = new GeometryPoint { Label = "C", X = 0, Y = 0 };
+var vectorEnd = new GeometryPoint { Label = "D", X = 4, Y = -2 };
+transformDocument.Points.AddRange([transformSource, transformCenter, vectorStart, vectorEnd]);
+var transforms = new GeometryConstructionService(transformDocument);
+var pointReflection = transforms.AddReflectionInPoint(transformSource.Id, transformCenter.Id);
+var translation = transforms.AddTranslation(transformSource.Id, vectorStart.Id, vectorEnd.Id);
+var rotation = transforms.AddRotation(transformSource.Id, transformCenter.Id, System.Math.PI / 2);
+var dilation = transforms.AddDilation(transformSource.Id, transformCenter.Id, 2);
+if (pointReflection.Color != GeometryConstructionService.DependentPointColor ||
+    translation.Color != GeometryConstructionService.DependentPointColor ||
+    rotation.Color != GeometryConstructionService.DependentPointColor ||
+    dilation.Color != GeometryConstructionService.DependentPointColor)
+    throw new Exception("Dependent transformation points did not use the dependent-point color.");
+var transformed = GeometryEngine.Resolve(transformDocument, pointReflection.Id);
+Equal(0, transformed.X); Equal(-1, transformed.Y);
+transformed = GeometryEngine.Resolve(transformDocument, translation.Id);
+Equal(6, transformed.X); Equal(1, transformed.Y);
+transformed = GeometryEngine.Resolve(transformDocument, rotation.Id);
+Equal(-1, transformed.X); Equal(2, transformed.Y);
+transformed = GeometryEngine.Resolve(transformDocument, dilation.Id);
+Equal(3, transformed.X); Equal(5, transformed.Y);
+transformSource.X = 4; transformSource.Y = 5; vectorEnd.X = 10; vectorEnd.Y = 0;
+transformed = GeometryEngine.Resolve(transformDocument, pointReflection.Id);
+Equal(-2, transformed.X); Equal(-3, transformed.Y);
+transformed = GeometryEngine.Resolve(transformDocument, translation.Id);
+Equal(14, transformed.X); Equal(5, transformed.Y);
+transformed = GeometryEngine.Resolve(transformDocument, rotation.Id);
+Equal(-3, transformed.X); Equal(4, transformed.Y);
+transformed = GeometryEngine.Resolve(transformDocument, dilation.Id);
+Equal(7, transformed.X); Equal(9, transformed.Y);
+
+var horizontalA = new GeometryPoint { Label = "HA", X = -10, Y = 0 };
+var horizontalB = new GeometryPoint { Label = "HB", X = 10, Y = 0 };
+var firstCenter = new GeometryPoint { Label = "C1", X = 0, Y = 0 };
+var firstRadius = new GeometryPoint { Label = "R1", X = 5, Y = 0 };
+var secondCenter = new GeometryPoint { Label = "C2", X = 8, Y = 0 };
+var secondRadius = new GeometryPoint { Label = "R2", X = 13, Y = 0 };
+var lineCircleLeft = new GeometryPoint
+{
+    Label = "LC1", Kind = GeometryPointKind.LineCircleIntersection,
+    Parents = new() { horizontalA.Id, horizontalB.Id, firstCenter.Id, firstRadius.Id },
+    Parameter1 = 0
+};
+var lineCircleRight = new GeometryPoint
+{
+    Label = "LC2", Kind = GeometryPointKind.LineCircleIntersection,
+    Parents = new() { horizontalA.Id, horizontalB.Id, firstCenter.Id, firstRadius.Id },
+    Parameter1 = 1
+};
+var circleCircleLower = new GeometryPoint
+{
+    Label = "CC1", Kind = GeometryPointKind.CircleCircleIntersection,
+    Parents = new() { firstCenter.Id, firstRadius.Id, secondCenter.Id, secondRadius.Id },
+    Parameter1 = 0
+};
+var circleCircleUpper = new GeometryPoint
+{
+    Label = "CC2", Kind = GeometryPointKind.CircleCircleIntersection,
+    Parents = new() { firstCenter.Id, firstRadius.Id, secondCenter.Id, secondRadius.Id },
+    Parameter1 = 1
+};
+construction.Points.AddRange(new[]
+{
+    horizontalA, horizontalB, firstCenter, firstRadius, secondCenter, secondRadius,
+    lineCircleLeft, lineCircleRight, circleCircleLower, circleCircleUpper
+});
+var lc1 = GeometryEngine.Resolve(construction, lineCircleLeft.Id);
+var lc2 = GeometryEngine.Resolve(construction, lineCircleRight.Id);
+Equal(-5, lc1.X); Equal(0, lc1.Y); Equal(5, lc2.X); Equal(0, lc2.Y);
+var cc1 = GeometryEngine.Resolve(construction, circleCircleLower.Id);
+var cc2 = GeometryEngine.Resolve(construction, circleCircleUpper.Id);
+Equal(4, cc1.X); Equal(-3, cc1.Y); Equal(4, cc2.X); Equal(3, cc2.Y);
+secondCenter.X = 6;
+secondRadius.X = 11;
+cc2 = GeometryEngine.Resolve(construction, circleCircleUpper.Id);
+Equal(3, cc2.X); Equal(4, cc2.Y);
+
+var labels = new NoteDocument();
+for (char letter = 'A'; letter <= 'Z'; letter++)
+    labels.Points.Add(new GeometryPoint { Label = letter.ToString() });
+if (GeometryEngine.NextLabel(labels) != "A_1")
+    throw new Exception("Point labels after Z must use the A_1 convention.");
+labels.Points.Add(new GeometryPoint { Label = "A_1" });
+if (GeometryEngine.NextLabel(labels) != "B_1")
+    throw new Exception("Suffixed point labels were not incremented correctly.");
+
+var cycleDocument = new NoteDocument();
+var cycleA = new GeometryPoint { Kind = GeometryPointKind.FixedOffset };
+var cycleB = new GeometryPoint { Kind = GeometryPointKind.FixedOffset };
+cycleA.Parents.Add(cycleB.Id);
+cycleB.Parents.Add(cycleA.Id);
+cycleDocument.Points.AddRange(new[] { cycleA, cycleB });
+try
+{
+    GeometryEngine.Resolve(cycleDocument, cycleA.Id);
+    throw new Exception("A circular dependency was accepted.");
+}
+catch (InvalidDataException) { }
+
+var phaseOne = new NoteDocument
+{
+    Title = "Phase 1 acceptance", LayoutVersion = 2, PaperStyleVersion = 2,
+    PaperStyle = PaperStyle.Ruled, ShowGrid = true
+};
+var constructionService = new GeometryConstructionService(phaseOne);
+var triangleA = constructionService.AddFreePoint(0, 0);
+var triangleB = constructionService.AddFreePoint(8, 0);
+var triangleC = constructionService.AddFreePoint(2, 6);
+var triangle = constructionService.AddPolygon([triangleA.Id, triangleB.Id, triangleC.Id]);
+var triangleMidpoint = constructionService.AddMidpoint(triangleA.Id, triangleB.Id);
+if (triangleA.Color != GeometryConstructionService.FreePointColor ||
+    triangleMidpoint.Color != GeometryConstructionService.DependentPointColor ||
+    GeometryConstructionService.DefaultPointColor(GeometryPointKind.PointOnLine) !=
+        GeometryConstructionService.ConstrainedPointColor)
+    throw new Exception("Point mobility roles did not receive their semantic default colors.");
+var (_, parallel) = constructionService.AddRelatedLine(
+    LineRelationKind.Parallel, triangleC.Id, triangleA.Id, triangleB.Id);
+var (_, perpendicular) = constructionService.AddRelatedLine(
+    LineRelationKind.Perpendicular, triangleC.Id, triangleA.Id, triangleB.Id);
+var triangleSides = phaseOne.Geometry.Where(item => item.Kind == GeometryKind.Segment &&
+    item.PointIds.All(triangle.PointIds.Contains)).ToList();
+if (triangle.PointIds.Count != 3 || triangleSides.Count != 3 || phaseOne.Geometry.Count != 6)
+    throw new Exception("The Phase 1 triangle workflow did not create selectable side objects.");
+var midpointPosition = GeometryEngine.Resolve(phaseOne, triangleMidpoint.Id);
+Equal(4, midpointPosition.X); Equal(0, midpointPosition.Y);
+var parallelStart = GeometryEngine.Resolve(phaseOne, parallel.PointIds[0]);
+var parallelEnd = GeometryEngine.Resolve(phaseOne, parallel.PointIds[1]);
+var perpendicularStart = GeometryEngine.Resolve(phaseOne, perpendicular.PointIds[0]);
+var perpendicularEnd = GeometryEngine.Resolve(phaseOne, perpendicular.PointIds[1]);
+Equal(0, parallelEnd.Y - parallelStart.Y);
+Equal(0, perpendicularEnd.X - perpendicularStart.X);
+
+triangleB.X = 10;
+midpointPosition = GeometryEngine.Resolve(phaseOne, triangleMidpoint.Id);
+Equal(5, midpointPosition.X);
+var circleResult = constructionService.AddCircleThroughThreePoints(
+    triangleA.Id, triangleB.Id, triangleC.Id);
+if (circleResult.Circle.PointIds[0] != circleResult.Center.Id || circleResult.Circle.PointIds.Count != 4)
+    throw new Exception("The three-point circle did not preserve its dependency graph.");
+
+var compassResult = constructionService.AddCompassCircle(
+    triangleC.Id, triangleA.Id, triangleB.Id);
+var compassRadiusPoint = GeometryEngine.Resolve(phaseOne, compassResult.RadiusPoint.Id);
+Equal(12, compassRadiusPoint.X); Equal(6, compassRadiusPoint.Y);
+triangleB.X = 14;
+compassRadiusPoint = GeometryEngine.Resolve(phaseOne, compassResult.RadiusPoint.Id);
+Equal(16, compassRadiusPoint.X); Equal(6, compassRadiusPoint.Y);
+triangleB.X = 10;
+if (compassResult.Circle.PointIds.Count != 2 ||
+    compassResult.Circle.PointIds[0] != triangleC.Id ||
+    compassResult.Circle.PointIds[1] != compassResult.RadiusPoint.Id)
+    throw new Exception("The compass circle did not preserve its copied-radius dependency.");
+
+var duplicateTriangle = constructionService.DuplicateFigure(triangle.Id);
+var duplicateSides = phaseOne.Geometry.Where(item => item.Kind == GeometryKind.Segment &&
+    item.PointIds.All(duplicateTriangle.PointIds.Contains)).ToList();
+if (duplicateSides.Count != 3)
+    throw new Exception("Duplicating a polygon did not duplicate its selectable sides.");
+var originalFirst = GeometryEngine.Resolve(phaseOne, triangle.PointIds[0]);
+var duplicateFirst = GeometryEngine.Resolve(phaseOne, duplicateTriangle.PointIds[0]);
+Equal(originalFirst.X + 20, duplicateFirst.X);
+Equal(originalFirst.Y + 20, duplicateFirst.Y);
+var duplicateFreePoint = phaseOne.Points.First(point => point.Id == duplicateTriangle.PointIds[0]);
+duplicateFreePoint.X += 7;
+Equal(originalFirst.X, GeometryEngine.Resolve(phaseOne, triangle.PointIds[0]).X);
+if (duplicateTriangle.IsLocked || !duplicateTriangle.IsVisible ||
+    phaseOne.Points.Select(point => point.Label).Distinct(StringComparer.OrdinalIgnoreCase).Count() !=
+    phaseOne.Points.Count)
+    throw new Exception("Duplicated geometry was not independent and uniquely named.");
+
+var beforeDelete = GeometryDocumentState.Capture(phaseOne);
+int pointCountBeforeDelete = phaseOne.Points.Count;
+int figureCountBeforeDelete = phaseOne.Geometry.Count;
+if (!GeometryEngine.DeletePoint(phaseOne, triangleA.Id) ||
+    phaseOne.Points.Count >= pointCountBeforeDelete || phaseOne.Geometry.Count >= figureCountBeforeDelete)
+    throw new Exception("Deleting a source point did not remove dependent objects.");
+beforeDelete.Restore(phaseOne);
+if (phaseOne.Points.Count != pointCountBeforeDelete || phaseOne.Geometry.Count != figureCountBeforeDelete ||
+    phaseOne.Title != "Phase 1 acceptance")
+    throw new Exception("Restoring a geometry history state did not undo deletion exactly.");
+if (GeometryDocumentIntegrity.Validate(phaseOne).Count != 0)
+    throw new Exception("A valid Phase 1 dependency graph failed integrity validation.");
+
+var areaMeasurement = new GeometryItem
+{
+    Kind = GeometryKind.Measurement,
+    Expression = "Area",
+    PointIds = [triangleA.Id, triangleB.Id, triangleC.Id]
+};
+Equal(30, GeometryMeasurementService.Measure(phaseOne, areaMeasurement));
+var perimeterMeasurement = new GeometryItem
+{
+    Kind = GeometryKind.Measurement,
+    Expression = "DistanceClosed",
+    PointIds = [triangleA.Id, triangleB.Id, triangleC.Id]
+};
+double expectedPerimeter = 20 + System.Math.Sqrt(40);
+Equal(expectedPerimeter, GeometryMeasurementService.Measure(phaseOne, perimeterMeasurement));
+
+var firstCrossingLine = new GeometryItem
+{
+    Kind = GeometryKind.Line, PointIds = [lineA.Id, lineB.Id]
+};
+var secondCrossingLine = new GeometryItem
+{
+    Kind = GeometryKind.Line, PointIds = [lineC.Id, lineD.Id]
+};
+var crossingCandidates = GeometryIntersectionService.Find(
+    construction, firstCrossingLine, secondCrossingLine);
+if (crossingCandidates.Count != 1)
+    throw new Exception("Line intersection discovery returned an incorrect candidate count.");
+Equal(5, crossingCandidates[0].X); Equal(5, crossingCandidates[0].Y);
+var horizontalLine = new GeometryItem
+{
+    Kind = GeometryKind.Line, PointIds = [horizontalA.Id, horizontalB.Id]
+};
+var firstCircle = new GeometryItem
+{
+    Kind = GeometryKind.Circle, PointIds = [firstCenter.Id, firstRadius.Id]
+};
+var lineCircleCandidates = GeometryIntersectionService.Find(
+    construction, horizontalLine, firstCircle);
+if (lineCircleCandidates.Count != 2)
+    throw new Exception("Line-circle discovery did not return both intersections.");
+Equal(-5, lineCircleCandidates[0].X); Equal(5, lineCircleCandidates[1].X);
+
+var advanced = new NoteDocument();
+var advancedConstruction = new GeometryConstructionService(advanced);
+var circleCenter = advancedConstruction.AddFreePoint(0, 0);
+var circleRadius = advancedConstruction.AddFreePoint(5, 0);
+var externalPoint = advancedConstruction.AddFreePoint(13, 0);
+var tangentPoint = new GeometryPoint
+{
+    Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.TangentPoint,
+    Parents = [externalPoint.Id, circleCenter.Id, circleRadius.Id], Parameter1 = 0,
+    Color = GeometryConstructionService.DependentPointColor
+};
+advanced.Points.Add(tangentPoint);
+var resolvedTangent = GeometryEngine.Resolve(advanced, tangentPoint.Id);
+double radiusDx = resolvedTangent.X, radiusDy = resolvedTangent.Y;
+double tangentDx = externalPoint.X - resolvedTangent.X, tangentDy = externalPoint.Y - resolvedTangent.Y;
+Equal(0, radiusDx * tangentDx + radiusDy * tangentDy);
+var inversion = advancedConstruction.AddInversion(externalPoint.Id, circleCenter.Id, circleRadius.Id);
+var resolvedInversion = GeometryEngine.Resolve(advanced, inversion.Id);
+Equal(25, System.Math.Sqrt(externalPoint.X * externalPoint.X + externalPoint.Y * externalPoint.Y) *
+    System.Math.Sqrt(resolvedInversion.X * resolvedInversion.X + resolvedInversion.Y * resolvedInversion.Y));
+var opposite = advancedConstruction.AddFreePoint(8, 6);
+var rectangleCorner = new GeometryPoint
+{
+    Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.RectangleCorner,
+    Parents = [circleCenter.Id, opposite.Id]
+};
+advanced.Points.Add(rectangleCorner);
+var resolvedCorner = GeometryEngine.Resolve(advanced, rectangleCorner.Id);
+Equal(8, resolvedCorner.X); Equal(0, resolvedCorner.Y);
+var fitA = advancedConstruction.AddFreePoint(0, 1);
+var fitB = advancedConstruction.AddFreePoint(2, 5);
+var fitC = advancedConstruction.AddFreePoint(4, 9);
+var fitAnchor = new GeometryPoint
+{
+    Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.BestFitAnchor,
+    Parents = [fitA.Id, fitB.Id, fitC.Id]
+};
+advanced.Points.Add(fitAnchor);
+var fitDirection = new GeometryPoint
+{
+    Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.BestFitDirection,
+    Parents = [fitA.Id, fitB.Id, fitC.Id]
+};
+advanced.Points.Add(fitDirection);
+var resolvedAnchor = GeometryEngine.Resolve(advanced, fitAnchor.Id);
+var resolvedDirection = GeometryEngine.Resolve(advanced, fitDirection.Id);
+Equal(2, resolvedAnchor.X); Equal(5, resolvedAnchor.Y);
+Equal(2, (resolvedDirection.Y - resolvedAnchor.Y) / (resolvedDirection.X - resolvedAnchor.X));
+
+advanced.Graphs.Add(new GraphWidget
+{
+    Expressions = [new GraphExpression { Expression = "a*x^2" }],
+    Sliders = [new GraphSlider { Name = "a", Value = 2 }]
+});
+advanced.ThreeDWorkspaces.Add(new ThreeDWidget
+{
+    Objects = [new ThreeDObject { Kind = ThreeDObjectKind.Sphere, Radius = 3 }]
+});
+advanced.StatisticsWorkspaces.Add(new StatisticsWidget { Data = "1,2,3", ChartKind = StatisticsChartKind.BoxPlot });
+advanced.CasCells.Add(new CasCell { Operation = "Simplify", Input = "2/4", Output = "1/2" });
+advanced.Groups.Add(new GeometryGroup
+{
+    PointIds = [fitA.Id, fitB.Id]
+});
+var advancedState = GeometryDocumentState.Capture(advanced);
+advanced.Graphs.Clear(); advanced.Groups.Clear(); advanced.ThreeDWorkspaces.Clear();
+advanced.StatisticsWorkspaces.Clear(); advanced.CasCells.Clear();
+advancedState.Restore(advanced);
+if (advanced.Graphs.Count != 1 || advanced.Groups.Count != 1 ||
+    advanced.Graphs[0].Sliders[0].Value != 2 || advanced.ThreeDWorkspaces.Count != 1 ||
+    advanced.ThreeDWorkspaces[0].Objects[0].Radius != 3 || advanced.StatisticsWorkspaces.Count != 1 ||
+    advanced.CasCells.Count != 1)
+    throw new Exception("Phase 4 undo state did not deep-copy correctly.");
+
+var brokenDocument = new NoteDocument();
+brokenDocument.Points.Add(new GeometryPoint
+{
+    Kind = GeometryPointKind.Midpoint,
+    Parents = [Guid.NewGuid(), Guid.NewGuid()]
+});
+if (!GeometryDocumentIntegrity.Validate(brokenDocument)
+        .Any(issue => issue.Contains("missing parent", StringComparison.OrdinalIgnoreCase)))
+    throw new Exception("Dangling geometry dependencies were not detected.");
+
+var brokenGraph = new NoteDocument();
+brokenGraph.Graphs.Add(new GraphWidget { XMin = 2, XMax = -2, Width = double.NaN });
+if (!GeometryDocumentIntegrity.Validate(brokenGraph)
+        .Any(issue => issue.Contains("graph", StringComparison.OrdinalIgnoreCase)))
+    throw new Exception("Invalid graph bounds were not detected.");
+
+string temporaryRoot = Path.GetFullPath(Path.Combine(
+    Path.GetTempPath(), "MathNote-SmokeTests", Guid.NewGuid().ToString("N")));
+string systemTemp = Path.GetFullPath(Path.GetTempPath());
+if (!temporaryRoot.StartsWith(systemTemp, StringComparison.OrdinalIgnoreCase))
+    throw new Exception("Refusing to use a test directory outside the system temp folder.");
+try
+{
+    var store = new LocalNoteStore(temporaryRoot);
+    var persisted = new NoteDocument
+    {
+        Title = "  Persistence test  ", LayoutVersion = 2, PaperStyleVersion = 3,
+        PaperStyle = PaperStyle.Dotted, PageCount = 4
+    };
+    var persistedA = new GeometryPoint { Label = "A", X = 12, Y = 34, IsLocked = true };
+    var persistedB = new GeometryPoint { Label = "B", X = 56, Y = 78 };
+    persisted.Points.AddRange(new[] { persistedA, persistedB });
+    persisted.Geometry.Add(new GeometryItem
+    {
+        Kind = GeometryKind.Segment, Name = "s_1", ShowLabel = false,
+        PointIds = new() { persistedA.Id, persistedB.Id }, Color = "#DC2626", Opacity = 0.7,
+        IsVisible = false, IsLocked = true
+    });
+    persisted.Graphs.Add(new GraphWidget
+    {
+        Name = "Graph 1", X = 100, Y = 200, Width = 640, Height = 400,
+        Expressions = [new GraphExpression { Expression = "a*x^2", Color = "#7C3AED" }],
+        Sliders = [new GraphSlider { Name = "a", Value = 2 }]
+    });
+    persisted.ThreeDWorkspaces.Add(new ThreeDWidget
+    {
+        Name = "Space", Objects = [new ThreeDObject { Kind = ThreeDObjectKind.Plane, X2 = 0, Y2 = 1, Z2 = 0 }]
+    });
+    persisted.StatisticsWorkspaces.Add(new StatisticsWidget { Data = "2,4,6", ChartKind = StatisticsChartKind.Histogram });
+    persisted.CasCells.Add(new CasCell { Operation = "Factor", Input = "x^2-1", Output = "(x-1)(x+1)" });
+    byte[] ink = [1, 2, 3, 4, 5];
+    await store.SaveAsync(new NotePackage(persisted, ink));
+    NotePackage? loaded = await store.LoadAsync(persisted.Id);
+    if (loaded is null || loaded.Document.Title != "Persistence test" ||
+        loaded.Document.PageCount != 4 || loaded.Document.PaperStyle != PaperStyle.Dotted ||
+        loaded.Document.Points.Count != 2 || !loaded.Document.Points[0].IsLocked ||
+        loaded.Document.Geometry.Count != 1 || loaded.Document.Geometry[0].IsVisible ||
+        !loaded.Document.Geometry[0].IsLocked ||
+        loaded.Document.Graphs.Count != 1 || loaded.Document.Graphs[0].Expressions.Count != 1 ||
+        loaded.Document.Graphs[0].Sliders[0].Value != 2 ||
+        loaded.Document.ThreeDWorkspaces.Count != 1 || loaded.Document.ThreeDWorkspaces[0].Objects.Count != 1 ||
+        loaded.Document.StatisticsWorkspaces.Count != 1 || loaded.Document.CasCells.Count != 1 ||
+        !loaded.InkData.SequenceEqual(ink))
+        throw new Exception("A saved notebook did not round-trip correctly.");
+
+    string exported = Path.Combine(temporaryRoot, "round-trip.mathnote");
+    await store.ExportAsync(persisted.Id, exported);
+    NotePackage imported = await store.ImportAsync(exported);
+    if (imported.Document.Id == persisted.Id || !imported.Document.Title.EndsWith(" (imported)"))
+        throw new Exception("Import must create an independent notebook identity.");
+    if ((await store.ListAsync()).Count != 2)
+        throw new Exception("The notebook index did not track saved and imported notes.");
+}
+finally
+{
+    SqliteConnection.ClearAllPools();
+    if (Directory.Exists(temporaryRoot)) Directory.Delete(temporaryRoot, recursive: true);
+}
 Console.WriteLine("All MathNote smoke tests passed.");
+Environment.Exit(0);

@@ -59,6 +59,62 @@ public static class GeometryEngine
                 double t = ((c.X - a.X) * cdY - (c.Y - a.Y) * cdX) / denominator;
                 return (a.X + t * abX, a.Y + t * abY);
             }
+            if (vertex.Kind == GeometryPointKind.LineCircleIntersection && vertex.Parents.Count == 4)
+            {
+                var a = Resolve(document, vertex.Parents[0], visiting);
+                var b = Resolve(document, vertex.Parents[1], visiting);
+                var center = Resolve(document, vertex.Parents[2], visiting);
+                var radiusPoint = Resolve(document, vertex.Parents[3], visiting);
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double fx = a.X - center.X, fy = a.Y - center.Y;
+                double radiusX = radiusPoint.X - center.X;
+                double radiusY = radiusPoint.Y - center.Y;
+                double qa = dx * dx + dy * dy;
+                if (qa < 0.000001)
+                    throw new InvalidDataException("A line needs two distinct points.");
+                double qb = 2 * (fx * dx + fy * dy);
+                double qc = fx * fx + fy * fy - radiusX * radiusX - radiusY * radiusY;
+                double discriminant = qb * qb - 4 * qa * qc;
+                if (discriminant < -0.000001)
+                    throw new InvalidDataException("The line and circle do not intersect.");
+                double root = System.Math.Sqrt(System.Math.Max(0, discriminant));
+                double first = (-qb - root) / (2 * qa);
+                double second = (-qb + root) / (2 * qa);
+                double t = vertex.Parameter1 < 0.5 ? first : second;
+                return (a.X + t * dx, a.Y + t * dy);
+            }
+            if (vertex.Kind == GeometryPointKind.CircleCircleIntersection && vertex.Parents.Count == 4)
+            {
+                var firstCenter = Resolve(document, vertex.Parents[0], visiting);
+                var firstRadiusPoint = Resolve(document, vertex.Parents[1], visiting);
+                var secondCenter = Resolve(document, vertex.Parents[2], visiting);
+                var secondRadiusPoint = Resolve(document, vertex.Parents[3], visiting);
+                double dx = secondCenter.X - firstCenter.X;
+                double dy = secondCenter.Y - firstCenter.Y;
+                double distance = System.Math.Sqrt(dx * dx + dy * dy);
+                double firstRadius = System.Math.Sqrt(
+                    System.Math.Pow(firstRadiusPoint.X - firstCenter.X, 2) +
+                    System.Math.Pow(firstRadiusPoint.Y - firstCenter.Y, 2));
+                double secondRadius = System.Math.Sqrt(
+                    System.Math.Pow(secondRadiusPoint.X - secondCenter.X, 2) +
+                    System.Math.Pow(secondRadiusPoint.Y - secondCenter.Y, 2));
+                if (distance < 0.000001)
+                    throw new InvalidDataException("Concentric circles do not have a unique intersection.");
+                if (distance > firstRadius + secondRadius + 0.000001 ||
+                    distance < System.Math.Abs(firstRadius - secondRadius) - 0.000001)
+                    throw new InvalidDataException("The circles do not intersect.");
+                double along = (firstRadius * firstRadius - secondRadius * secondRadius +
+                    distance * distance) / (2 * distance);
+                double heightSquared = firstRadius * firstRadius - along * along;
+                if (heightSquared < -0.000001)
+                    throw new InvalidDataException("The circles do not intersect.");
+                double height = System.Math.Sqrt(System.Math.Max(0, heightSquared));
+                double baseX = firstCenter.X + along * dx / distance;
+                double baseY = firstCenter.Y + along * dy / distance;
+                double sign = vertex.Parameter1 < 0.5 ? -1 : 1;
+                return (baseX + sign * -dy * height / distance,
+                    baseY + sign * dx * height / distance);
+            }
             if (vertex.Kind is GeometryPointKind.ParallelHelper or GeometryPointKind.PerpendicularHelper &&
                 vertex.Parents.Count == 3)
             {
@@ -72,6 +128,181 @@ public static class GeometryEngine
                     ? (through.X + dx, through.Y + dy)
                     : (through.X - dy, through.Y + dx);
             }
+            if (vertex.Kind == GeometryPointKind.PointOnLine && vertex.Parents.Count == 2)
+            {
+                var a = Resolve(document, vertex.Parents[0], visiting);
+                var b = Resolve(document, vertex.Parents[1], visiting);
+                return (a.X + vertex.Parameter1 * (b.X - a.X),
+                    a.Y + vertex.Parameter1 * (b.Y - a.Y));
+            }
+            if (vertex.Kind == GeometryPointKind.PointOnCircle && vertex.Parents.Count == 2)
+            {
+                var center = Resolve(document, vertex.Parents[0], visiting);
+                var radiusPoint = Resolve(document, vertex.Parents[1], visiting);
+                double radius = System.Math.Sqrt(
+                    System.Math.Pow(radiusPoint.X - center.X, 2) +
+                    System.Math.Pow(radiusPoint.Y - center.Y, 2));
+                return (center.X + radius * System.Math.Cos(vertex.Parameter1),
+                    center.Y + radius * System.Math.Sin(vertex.Parameter1));
+            }
+            if (vertex.Kind == GeometryPointKind.AngleBisectorHelper && vertex.Parents.Count == 3)
+            {
+                var a = Resolve(document, vertex.Parents[0], visiting);
+                var vertexPoint = Resolve(document, vertex.Parents[1], visiting);
+                var c = Resolve(document, vertex.Parents[2], visiting);
+                double ax = a.X - vertexPoint.X, ay = a.Y - vertexPoint.Y;
+                double cx = c.X - vertexPoint.X, cy = c.Y - vertexPoint.Y;
+                double al = System.Math.Sqrt(ax * ax + ay * ay);
+                double cl = System.Math.Sqrt(cx * cx + cy * cy);
+                if (al < 0.000001 || cl < 0.000001)
+                    throw new InvalidDataException("An angle needs three distinct points.");
+                double dx = ax / al + cx / cl, dy = ay / al + cy / cl;
+                if (dx * dx + dy * dy < 0.000001)
+                    throw new InvalidDataException("A straight angle has no unique internal bisector.");
+                return (vertexPoint.X + dx, vertexPoint.Y + dy);
+            }
+            if (vertex.Kind == GeometryPointKind.RegularPolygonVertex && vertex.Parents.Count == 2)
+            {
+                var a = Resolve(document, vertex.Parents[0], visiting);
+                var b = Resolve(document, vertex.Parents[1], visiting);
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                int index = System.Math.Max(2, (int)System.Math.Round(vertex.Parameter1));
+                int count = System.Math.Max(3, (int)System.Math.Round(vertex.Parameter2));
+                double x = a.X, y = a.Y;
+                for (int edge = 0; edge < index; edge++)
+                {
+                    double angle = 2 * System.Math.PI * edge / count;
+                    x += dx * System.Math.Cos(angle) - dy * System.Math.Sin(angle);
+                    y += dx * System.Math.Sin(angle) + dy * System.Math.Cos(angle);
+                }
+                return (x, y);
+            }
+            if (vertex.Kind == GeometryPointKind.FixedOffset && vertex.Parents.Count == 1)
+            {
+                var parent = Resolve(document, vertex.Parents[0], visiting);
+                return (parent.X + vertex.Parameter1, parent.Y + vertex.Parameter2);
+            }
+            if (vertex.Kind == GeometryPointKind.CopyDistance && vertex.Parents.Count == 3)
+            {
+                var center = Resolve(document, vertex.Parents[0], visiting);
+                var first = Resolve(document, vertex.Parents[1], visiting);
+                var second = Resolve(document, vertex.Parents[2], visiting);
+                double dx = second.X - first.X, dy = second.Y - first.Y;
+                double distance = System.Math.Sqrt(dx * dx + dy * dy);
+                if (distance < 0.000001)
+                    throw new InvalidDataException("A compass radius needs two distinct points.");
+                return (center.X + distance, center.Y);
+            }
+            if (vertex.Kind == GeometryPointKind.ReflectInLine && vertex.Parents.Count == 3)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var a = Resolve(document, vertex.Parents[1], visiting);
+                var b = Resolve(document, vertex.Parents[2], visiting);
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double denominator = dx * dx + dy * dy;
+                if (denominator < 0.000001)
+                    throw new InvalidDataException("A mirror line needs two distinct points.");
+                double t = ((source.X - a.X) * dx + (source.Y - a.Y) * dy) / denominator;
+                double px = a.X + t * dx, py = a.Y + t * dy;
+                return (2 * px - source.X, 2 * py - source.Y);
+            }
+            if (vertex.Kind == GeometryPointKind.ReflectInPoint && vertex.Parents.Count == 2)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var center = Resolve(document, vertex.Parents[1], visiting);
+                return (2 * center.X - source.X, 2 * center.Y - source.Y);
+            }
+            if (vertex.Kind == GeometryPointKind.TranslateByVector && vertex.Parents.Count == 3)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var vectorStart = Resolve(document, vertex.Parents[1], visiting);
+                var vectorEnd = Resolve(document, vertex.Parents[2], visiting);
+                return (source.X + vectorEnd.X - vectorStart.X,
+                    source.Y + vectorEnd.Y - vectorStart.Y);
+            }
+            if (vertex.Kind == GeometryPointKind.RotateAroundPoint && vertex.Parents.Count == 2)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var center = Resolve(document, vertex.Parents[1], visiting);
+                double cosine = System.Math.Cos(vertex.Parameter1);
+                double sine = System.Math.Sin(vertex.Parameter1);
+                double dx = source.X - center.X, dy = source.Y - center.Y;
+                return (center.X + dx * cosine - dy * sine,
+                    center.Y + dx * sine + dy * cosine);
+            }
+            if (vertex.Kind == GeometryPointKind.DilateFromPoint && vertex.Parents.Count == 2)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var center = Resolve(document, vertex.Parents[1], visiting);
+                return (center.X + (source.X - center.X) * vertex.Parameter1,
+                    center.Y + (source.Y - center.Y) * vertex.Parameter1);
+            }
+            if (vertex.Kind == GeometryPointKind.TangentPoint && vertex.Parents.Count == 3)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var center = Resolve(document, vertex.Parents[1], visiting);
+                var radiusPoint = Resolve(document, vertex.Parents[2], visiting);
+                double px = source.X - center.X, py = source.Y - center.Y;
+                double distanceSquared = px * px + py * py;
+                double rx = radiusPoint.X - center.X, ry = radiusPoint.Y - center.Y;
+                double radiusSquared = rx * rx + ry * ry;
+                if (radiusSquared < 0.000001 || distanceSquared < radiusSquared - 0.000001)
+                    throw new InvalidDataException("A tangent point must be on or outside the circle.");
+                double scale = radiusSquared / System.Math.Max(distanceSquared, 0.000001);
+                double offset = System.Math.Sqrt(System.Math.Max(0,
+                    radiusSquared * (distanceSquared - radiusSquared))) / System.Math.Max(distanceSquared, 0.000001);
+                double sign = vertex.Parameter1 < 0.5 ? -1 : 1;
+                return (center.X + scale * px + sign * offset * -py,
+                    center.Y + scale * py + sign * offset * px);
+            }
+            if (vertex.Kind == GeometryPointKind.PolarFoot && vertex.Parents.Count == 3)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var center = Resolve(document, vertex.Parents[1], visiting);
+                var radiusPoint = Resolve(document, vertex.Parents[2], visiting);
+                double px = source.X - center.X, py = source.Y - center.Y;
+                double distanceSquared = px * px + py * py;
+                double rx = radiusPoint.X - center.X, ry = radiusPoint.Y - center.Y;
+                double radiusSquared = rx * rx + ry * ry;
+                if (distanceSquared < 0.000001)
+                    return (center.X, center.Y);
+                double scale = radiusSquared / distanceSquared;
+                return (center.X + scale * px, center.Y + scale * py);
+            }
+            if (vertex.Kind is GeometryPointKind.BestFitAnchor or GeometryPointKind.BestFitDirection &&
+                vertex.Parents.Count >= 2)
+            {
+                var samples = vertex.Parents.Select(id => Resolve(document, id, visiting)).ToList();
+                double meanX = samples.Average(point => point.X);
+                double meanY = samples.Average(point => point.Y);
+                if (vertex.Kind == GeometryPointKind.BestFitAnchor) return (meanX, meanY);
+                double variance = samples.Sum(point => (point.X - meanX) * (point.X - meanX));
+                if (variance < 0.000001) return (meanX, meanY + 1);
+                double covariance = samples.Sum(point => (point.X - meanX) * (point.Y - meanY));
+                return (meanX + 1, meanY + covariance / variance);
+            }
+            if (vertex.Kind == GeometryPointKind.InvertInCircle && vertex.Parents.Count == 3)
+            {
+                var source = Resolve(document, vertex.Parents[0], visiting);
+                var center = Resolve(document, vertex.Parents[1], visiting);
+                var radiusPoint = Resolve(document, vertex.Parents[2], visiting);
+                double dx = source.X - center.X, dy = source.Y - center.Y;
+                double distanceSquared = dx * dx + dy * dy;
+                double rx = radiusPoint.X - center.X, ry = radiusPoint.Y - center.Y;
+                double radiusSquared = rx * rx + ry * ry;
+                if (distanceSquared < 0.000001)
+                    throw new InvalidDataException("The circle centre has no finite inverse.");
+                double scale = radiusSquared / distanceSquared;
+                return (center.X + scale * dx, center.Y + scale * dy);
+            }
+            if (vertex.Kind == GeometryPointKind.RectangleCorner && vertex.Parents.Count == 2)
+            {
+                var first = Resolve(document, vertex.Parents[0], visiting);
+                var opposite = Resolve(document, vertex.Parents[1], visiting);
+                return vertex.Parameter1 < 0.5
+                    ? (opposite.X, first.Y)
+                    : (first.X, opposite.Y);
+            }
             return (vertex.X, vertex.Y);
         }
         finally { visiting.Remove(vertexId); }
@@ -84,7 +315,7 @@ public static class GeometryEngine
         for (int i = 0; i < 5000; i++)
         {
             string label = i < 26 ? ((char)('A' + i)).ToString()
-                : $"{(char)('A' + i % 26)}{i / 26}";
+                : $"{(char)('A' + (i - 26) % 26)}_{(i - 26) / 26 + 1}";
             if (!used.Contains(label)) return label;
         }
         throw new InvalidOperationException("Too many named points.");

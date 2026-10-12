@@ -6,7 +6,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MathNote</AssemblyName>
-    <ApplicationIcon></ApplicationIcon>
+    <Version>0.4.0</Version>
+    <AssemblyVersion>0.4.0.0</AssemblyVersion>
+    <FileVersion>0.4.0.0</FileVersion>
+    <Product>MathNote Dynamic Mathematics Notebook</Product>
+    <Authors>MathNote contributors</Authors>
+    <Description>Offline ink, dynamic geometry, graphing, CAS, 3D, and statistics notebook for Windows.</Description>
+    <ApplicationIcon>Assets\MathNote.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MathNote.Domain/MathNote.Domain.csproj" />
@@ -15,5 +21,11 @@
     <ProjectReference Include="../MathNote.Math/MathNote.Math.csproj" />
     <ProjectReference Include="../MathNote.Infrastructure/MathNote.Infrastructure.csproj" />
     <ProjectReference Include="../MathNote.Pdf/MathNote.Pdf.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\MathNote.ico" />
+    <Resource Include="Assets\MathNote-icon-32.png" />
+    <Resource Include="Assets\ToolIcons\*.png" />
+    <None Include="../../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

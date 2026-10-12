@@ -1,5 +1,8 @@
 # MathNote
 
+Implementation status and phase gates are tracked in
+[`docs/IMPLEMENTATION_ROADMAP.md`](docs/IMPLEMENTATION_ROADMAP.md).
+
 A **Windows-first, offline, continuous math notebook**. Open the app directly into ruled paper, write with a mouse/pen, scroll down to create the next page, or construct named, connected geometry on the paper.
 
 ## v0.2 features
@@ -9,28 +12,66 @@ A **Windows-first, offline, continuous math notebook**. Open the app directly in
 - White A4-proportioned paper on a soft gray workspace, one continuous vertical scroll.
 - Scroll near the bottom of the current last page to append a new blank page automatically.
 - Supports up to **80 pages per notebook** (initial implementation).
-- Ink pen, highlighter, ink eraser and ink selection. Undo/redo, zoom.
+- Ink pen, highlighter, whole-stroke ink eraser and ink selection. Undo/redo, zoom.
+- Modern resizable Windows shell with minimize, maximize/restore, close and guarded autosave.
 - `Ctrl+S` or autosave every 20 seconds after changes.
 - Editable `.mathnote` import/export, **real multi-page A4 PDF** export.
 - Existing v0.1 notebooks are converted to the new first-page coordinate space on first open.
 
 ### Constructed geometry (native offline WPF)
-Tools are grouped into hover menus inspired by GeoGebra's point, line and shape toolboxes:
-- **Point:** click the page to create A, B, C, ... automatically.
-- **Segment:** click two points (or blank spots to create them).
+Tools follow GeoGebra's toolbar order. Clicking a group selects its first tool; hovering opens the complete group and choosing an alternative updates the group icon:
+- **Point / point on object / attach-detach:** create free points or points constrained to a line or circle.
+- **Segment / fixed-length segment / polyline / vector:** construct reusable linked line objects.
 - **Line / Ray:** click two points. A line extends in both directions across the current page; a ray starts at the first point and follows the direction of the second.
 - **Intersect / Parallel / Perpendicular:** create dynamic points and lines that recompute from their source objects.
 - **Polygon:** click any number of vertices, then click the first point again to close one selectable polygon object. A triangle is simply a three-vertex polygon.
-- **Circle:** create one from a center and boundary point, or from three non-collinear points.
+- **Circle:** create one from a center and boundary point, a numeric radius, three non-collinear
+  points, or use the compass to copy a live radius from a segment/circle/two points.
+- **Regular polygon / arcs / sectors / angles / ellipse:** dynamic constructions backed by shared points.
+- **Measurements:** linked length, perimeter, area and slope labels.
+- **Transform:** reflection in a line creates a dynamic reflected point or figure.
 - **Center / midpoint:** click two points or a segment for a midpoint, a polygon for its centroid, or a circle to select its center.
-- **Move figures:** drag any free vertex to update connected geometry. Drag inside a polygon to translate its complete dependency graph rigidly. Click without dragging to open the local object menu for label visibility, rename, color, opacity, size and deletion.
+- **Intersection:** click close to a crossing for automatic source detection, or select two supported objects. Line-line, line-circle and circle-circle points stay dynamically attached to their parents.
+- **Move figures:** drag any free vertex to update connected geometry. Ctrl/Shift-click selects
+  multiple objects, or drag on empty paper to select everything inside a rectangle.
+- **Dynamic transformations:** reflect in a line or point, rotate around a point, translate by a
+  vector, or dilate from a centre while retaining source dependencies.
+  multiple points or figures; dragging one selected member moves the group rigidly. Hover shows
+  a hand cursor, empty-paper click clears selection, and right-click opens group-aware actions.
 - **Delete figure:** click a shape or point to remove it. Alternatively select with **Move figures** and press **Delete**. Deleting a point removes linked shapes and dependent points. It does *not* erase handwriting.
 - **Esc** cancels an unfinished construction or clears selection.
 
-**Important:** This is a working subset of a dynamic geometry system, **not the complete GeoGebra toolset**. Intersections, perpendicular/parallel constraints, dynamic measurements, rotations, algebra view and advanced constructions are not implemented yet.
+**Important:** MathNote uses its own native offline geometry and graph engines; it does not copy
+GeoGebra code or branding. Degenerate constructions are rejected without corrupting the notebook.
 
-### Function graph cards
-Graph authoring and rendering are temporarily disabled while the notebook-first UI is refined. Existing graph-card data remains in saved notebooks and is not deleted, so the feature can be restored without a file-format migration.
+### Embedded graph workspaces
+- Insert a graph directly on any notebook page, then move or resize it like a note object.
+- Double-click a graph to edit several expressions in its algebra panel. Supported forms include
+  `y=f(x)`, `x=g(y)`, implicit equations, basic inequalities, points, parametric and polar curves.
+- Parameter names create live sliders automatically. Each expression has its own colour and
+  visibility state.
+- Toggle axes/grid, pan and zoom inside the graph, set a numeric range, reset/fit the viewport,
+  and export the selected graph as PNG.
+- Analyse roots, extrema and intersections, or add numerical derivative and integral overlays.
+- Graph content, viewport, sliders and analysis objects participate in save/load and undo/redo.
+- Advanced analysis includes selectable-function roots, extrema, pairwise intersections,
+  derivative, definite integral, inflection points, vertical asymptotes and CSV value tables.
+- Graphs export as either PNG or resolution-independent SVG. Current notebook pages can also
+  be exported as PNG.
+
+### Math Lab (Phase 4)
+
+- **CAS:** offline exact arithmetic, simplify/expand/factor, equation and system solving,
+  symbolic differentiation/integration, substitution, numerical evaluation, matrices and
+  vectors. Results keep plain text and LaTeX forms in a persisted, undoable history.
+- **3D:** independent notebook cards for points, lines, planes, vectors, spheres, boxes,
+  cylinders, cones, `z=f(x,y)` surfaces, parametric curves and parametric surfaces. Drag to
+  orbit, Shift-drag to pan, use the wheel to
+  zoom, resize/move cards, calculate supported intersections/distances and export PNG.
+- **Statistics:** editable data with preview table, descriptive statistics, histograms, box
+  plots, scatter plots with linear regression, and Normal/Binomial distribution views.
+- CAS, 3D and statistics data are stored in `.mathnote`, participate in undo/redo and move with
+  their physical notebook page.
 
 ## Run from source on Windows
 
@@ -78,8 +119,10 @@ Read [Notebook interaction guide](docs/NOTEBOOK_V2.md) and [architecture](docs/A
 
 ## Known limitations
 
-- The drawing system is a continuous global ink coordinate space with fixed A4-like page separators. It does not yet support moving pages or reflowing ink.
-- The point/figure interaction engine is the first native implementation and is not a full clone of GeoGebra.
-- Undo/redo covers strokes and geometry, not title edits. No online sync.
-- Graph-card data is preserved for compatibility, but graph authoring and rendering are temporarily disabled.
+- The drawing system uses a continuous global ink coordinate space with A4-like page separators;
+  page reordering is refused when an ink stroke or object ambiguously crosses page bounds.
+- This is a focused native notebook mathematics engine, not a full GeoGebra clone. The 3D
+  renderer is intentionally wireframe and currently supports line-plane intersection and
+  point-plane distance rather than a general solid modeller.
+- There is no online sync.
 - Windows CI verifies builds and smoke tests, but automated GUI/stylus integration testing remains to be added.

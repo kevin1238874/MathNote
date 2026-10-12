@@ -1,11 +1,41 @@
-bin/
-obj/
+# .NET and packaging output
+[Bb]in/
+[Oo]bj/
+[Aa]rtifacts/
+[Dd]ist/
+[Tt]est[Rr]esults/
+*.trx
+*.coverage
+*.coveragexml
+
+# IDE and operating-system state
 .vs/
+.vscode/
+.idea/
 *.user
 *.suo
-TestResults/
-artifacts/
+*.DotSettings.user
+.DS_Store
+Thumbs.db
+
+# Logs, temporary files, and language caches
+*.log
+*.tmp
+*.bak
+__pycache__/
+*.py[cod]
+
+# Local notebooks and database state
 *.mathnote
 *.db
 *.db-shm
 *.db-wal
+
+# The canonical application logo is Assets/MathNote.svg. This root file is the
+# original Gemini hand-off and would otherwise duplicate the same source asset.
+/gemini-svg.svg
+
+# Only the 32 px application preview and the multi-size ICO are consumed by
+# the desktop project. Other sizes are reproducible with scripts/build-icon.ps1.
+/src/MathNote.Desktop/Assets/MathNote-icon-*.png
+!/src/MathNote.Desktop/Assets/MathNote-icon-32.png

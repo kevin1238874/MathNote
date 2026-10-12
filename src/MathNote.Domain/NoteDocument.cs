@@ -9,12 +9,17 @@ public sealed class NoteDocument
     // One continuous vertical notebook made of A4-proportioned physical pages.
     public int LayoutVersion { get; set; } // Missing in v0.1 => 0; v0.2 => 2.
     public int PageCount { get; set; } = 1;
-    // Version 2 introduces explicit plain, ruled and square-grid paper styles.
+    // Version 3 adds dotted and dark paper while preserving existing enum values.
     public int PaperStyleVersion { get; set; }
     public PaperStyle PaperStyle { get; set; } = PaperStyle.Plain;
     public bool ShowGrid { get; set; } = false;
     public List<GeometryPoint> Points { get; set; } = new();
     public List<GeometryItem> Geometry { get; set; } = new();
+    public List<GraphWidget> Graphs { get; set; } = new();
+    public List<ThreeDWidget> ThreeDWorkspaces { get; set; } = new();
+    public List<StatisticsWidget> StatisticsWorkspaces { get; set; } = new();
+    public List<CasCell> CasCells { get; set; } = new();
+    public List<GeometryGroup> Groups { get; set; } = new();
 }
 
 public enum GeometryKind
@@ -27,16 +32,237 @@ public enum GeometryKind
     Circle = 5,
     Line = 6,
     Ray = 7,
-    Polygon = 8
+    Polygon = 8,
+    Polyline = 9,
+    Vector = 10,
+    Semicircle = 11,
+    CircularArc = 12,
+    CircularSector = 13,
+    Angle = 14,
+    Measurement = 15,
+    Hyperbola = 16,
+    Parabola = 17,
+    Conic = 18
 }
 
 public enum GeometryPointKind
 {
     Free, Midpoint, Centroid, Circumcenter,
-    Intersection, ParallelHelper, PerpendicularHelper
+    Intersection, ParallelHelper, PerpendicularHelper,
+    PointOnLine, PointOnCircle, AngleBisectorHelper,
+    RegularPolygonVertex, FixedOffset, ReflectInLine,
+    // Append-only values keep existing notebook JSON compatible.
+    LineCircleIntersection, CircleCircleIntersection, CopyDistance,
+    ReflectInPoint, TranslateByVector, RotateAroundPoint, DilateFromPoint,
+    TangentPoint, PolarFoot, BestFitAnchor, BestFitDirection, InvertInCircle,
+    RectangleCorner
 }
 
-public enum PaperStyle { Plain, Ruled, Grid }
+public enum PaperStyle { Plain, Ruled, Grid, Dotted, Dark }
+
+public sealed class GeometryTracePoint
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public GeometryTracePoint Copy() => new() { X = X, Y = Y };
+}
+
+/// <summary>A persistent selection group. Objects keep their own dependency graph.</summary>
+public sealed class GeometryGroup
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Group";
+    public List<Guid> PointIds { get; set; } = new();
+    public List<Guid> ItemIds { get; set; } = new();
+
+    public GeometryGroup Copy() => new()
+    {
+        Id = Id, Name = Name,
+        PointIds = new List<Guid>(PointIds), ItemIds = new List<Guid>(ItemIds)
+    };
+}
+
+public enum GraphAnalysisKind { Point, Root, Extremum, Intersection, Integral, Derivative, Inflection, Asymptote }
+
+public sealed class GraphExpression
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Expression { get; set; } = "x^2";
+    public string Color { get; set; } = "#2563EB";
+    public double Thickness { get; set; } = 2.5;
+    public bool IsVisible { get; set; } = true;
+
+    public GraphExpression Copy() => new()
+    {
+        Id = Id, Expression = Expression, Color = Color,
+        Thickness = Thickness, IsVisible = IsVisible
+    };
+}
+
+public sealed class GraphSlider
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "a";
+    public double Value { get; set; } = 1;
+    public double Minimum { get; set; } = -5;
+    public double Maximum { get; set; } = 5;
+    public double Step { get; set; } = 0.1;
+
+    public GraphSlider Copy() => new()
+    {
+        Id = Id, Name = Name, Value = Value,
+        Minimum = Minimum, Maximum = Maximum, Step = Step
+    };
+}
+
+public sealed class GraphAnalysisObject
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public GraphAnalysisKind Kind { get; set; }
+    public Guid? FirstExpressionId { get; set; }
+    public Guid? SecondExpressionId { get; set; }
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double EndX { get; set; }
+    public string Label { get; set; } = "";
+    public string Color { get; set; } = "#DC2626";
+    public bool IsVisible { get; set; } = true;
+
+    public GraphAnalysisObject Copy() => new()
+    {
+        Id = Id, Kind = Kind, FirstExpressionId = FirstExpressionId,
+        SecondExpressionId = SecondExpressionId, X = X, Y = Y, EndX = EndX,
+        Label = Label, Color = Color, IsVisible = IsVisible
+    };
+}
+
+/// <summary>Independent, embedded 2D graph workspace stored in notebook coordinates.</summary>
+public sealed class GraphWidget
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Graph";
+    public double X { get; set; } = 150;
+    public double Y { get; set; } = 180;
+    public double Width { get; set; } = 620;
+    public double Height { get; set; } = 420;
+    public double XMin { get; set; } = -10;
+    public double XMax { get; set; } = 10;
+    public double YMin { get; set; } = -7;
+    public double YMax { get; set; } = 7;
+    public bool ShowAxes { get; set; } = true;
+    public bool ShowGrid { get; set; } = true;
+    public bool IsVisible { get; set; } = true;
+    public bool IsLocked { get; set; }
+    public List<GraphExpression> Expressions { get; set; } = new();
+    public List<GraphSlider> Sliders { get; set; } = new();
+    public List<GraphAnalysisObject> Analysis { get; set; } = new();
+
+    public GraphWidget Copy() => new()
+    {
+        Id = Id, Name = Name, X = X, Y = Y, Width = Width, Height = Height,
+        XMin = XMin, XMax = XMax, YMin = YMin, YMax = YMax,
+        ShowAxes = ShowAxes, ShowGrid = ShowGrid, IsVisible = IsVisible,
+        IsLocked = IsLocked,
+        Expressions = Expressions.Select(value => value.Copy()).ToList(),
+        Sliders = Sliders.Select(value => value.Copy()).ToList(),
+        Analysis = Analysis.Select(value => value.Copy()).ToList()
+    };
+}
+
+public enum ThreeDObjectKind
+{
+    Point, Line, Plane, Vector, Sphere, Box, Cylinder, Cone, Surface,
+    ParametricCurve, ParametricSurface
+}
+
+public sealed class ThreeDObject
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public ThreeDObjectKind Kind { get; set; }
+    public string Name { get; set; } = "Object";
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Z { get; set; }
+    public double X2 { get; set; } = 1;
+    public double Y2 { get; set; } = 1;
+    public double Z2 { get; set; } = 1;
+    public double Radius { get; set; } = 1;
+    public double Height { get; set; } = 2;
+    public string Expression { get; set; } = "sin(x)*cos(y)";
+    public string Color { get; set; } = "#4F46E5";
+    public bool IsVisible { get; set; } = true;
+
+    public ThreeDObject Copy() => new()
+    {
+        Id = Id, Kind = Kind, Name = Name, X = X, Y = Y, Z = Z,
+        X2 = X2, Y2 = Y2, Z2 = Z2, Radius = Radius, Height = Height,
+        Expression = Expression, Color = Color, IsVisible = IsVisible
+    };
+}
+
+public sealed class ThreeDWidget
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "3D View";
+    public double X { get; set; } = 150;
+    public double Y { get; set; } = 180;
+    public double Width { get; set; } = 620;
+    public double Height { get; set; } = 430;
+    public double Yaw { get; set; } = -35;
+    public double Pitch { get; set; } = 24;
+    public double Zoom { get; set; } = 46;
+    public double PanX { get; set; }
+    public double PanY { get; set; }
+    public bool IsLocked { get; set; }
+    public List<ThreeDObject> Objects { get; set; } = new();
+
+    public ThreeDWidget Copy() => new()
+    {
+        Id = Id, Name = Name, X = X, Y = Y, Width = Width, Height = Height,
+        Yaw = Yaw, Pitch = Pitch, Zoom = Zoom, PanX = PanX, PanY = PanY,
+        IsLocked = IsLocked, Objects = Objects.Select(value => value.Copy()).ToList()
+    };
+}
+
+public enum StatisticsChartKind { Histogram, BoxPlot, Scatter, NormalDistribution, BinomialDistribution }
+
+public sealed class StatisticsWidget
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Statistics";
+    public double X { get; set; } = 170;
+    public double Y { get; set; } = 180;
+    public double Width { get; set; } = 600;
+    public double Height { get; set; } = 390;
+    public StatisticsChartKind ChartKind { get; set; } = StatisticsChartKind.Histogram;
+    public string Data { get; set; } = "1, 2, 2, 3, 4, 5";
+    public double Parameter1 { get; set; }
+    public double Parameter2 { get; set; } = 1;
+    public bool IsLocked { get; set; }
+
+    public StatisticsWidget Copy() => new()
+    {
+        Id = Id, Name = Name, X = X, Y = Y, Width = Width, Height = Height,
+        ChartKind = ChartKind, Data = Data, Parameter1 = Parameter1,
+        Parameter2 = Parameter2, IsLocked = IsLocked
+    };
+}
+
+public sealed class CasCell
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Operation { get; set; } = "Simplify";
+    public string Input { get; set; } = "";
+    public string Output { get; set; } = "";
+    public string Latex { get; set; } = "";
+    public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    public CasCell Copy() => new()
+    {
+        Id = Id, Operation = Operation, Input = Input, Output = Output,
+        Latex = Latex, CreatedUtc = CreatedUtc
+    };
+}
 
 /// <summary>Named, reusable geometric vertex. Dependent points resolve from their parents.</summary>
 public sealed class GeometryPoint
@@ -50,13 +276,27 @@ public sealed class GeometryPoint
     public double Opacity { get; set; } = 1;
     public double Size { get; set; } = 10;
     public bool ShowLabel { get; set; } = true;
+    public bool IsVisible { get; set; } = true;
+    public bool IsLocked { get; set; }
+    public bool ShowTrace { get; set; }
+    public bool IsAnimating { get; set; }
+    public List<GeometryTracePoint> Trace { get; set; } = new();
+    public double LabelOffsetX { get; set; } = 9;
+    public double LabelOffsetY { get; set; } = -20;
     public List<Guid> Parents { get; set; } = new();
+    // Generic parameters used by constrained points (line t, circle angle,
+    // regular-polygon vertex index/count, or fixed x/y offset).
+    public double Parameter1 { get; set; }
+    public double Parameter2 { get; set; }
 
     public GeometryPoint Copy() => new()
     {
         Id = Id, Label = Label, Kind = Kind, X = X, Y = Y,
         Color = Color, Opacity = Opacity, Size = Size, ShowLabel = ShowLabel,
-        Parents = new List<Guid>(Parents)
+        IsVisible = IsVisible, IsLocked = IsLocked, ShowTrace = ShowTrace, IsAnimating = IsAnimating,
+        Trace = Trace.Select(value => value.Copy()).ToList(),
+        LabelOffsetX = LabelOffsetX, LabelOffsetY = LabelOffsetY,
+        Parents = new List<Guid>(Parents), Parameter1 = Parameter1, Parameter2 = Parameter2
     };
 }
 
@@ -77,14 +317,23 @@ public sealed class GeometryItem
     public string FillColor { get; set; } = "#2563EB";
     public double Opacity { get; set; } = 1;
     public bool ShowLabel { get; set; }
+    public bool IsVisible { get; set; } = true;
+    public bool IsLocked { get; set; }
+    public bool ShowTrace { get; set; }
+    public List<GeometryTracePoint> Trace { get; set; } = new();
     public double Thickness { get; set; } = 2.5;
+    public double LabelOffsetX { get; set; }
+    public double LabelOffsetY { get; set; }
 
     public GeometryItem Copy() => new()
     {
         Id = Id, Kind = Kind, X1 = X1, Y1 = Y1, X2 = X2, Y2 = Y2,
         PointIds = new List<Guid>(PointIds ?? new List<Guid>()),
         Name = Name, Expression = Expression, Color = Color, FillColor = FillColor,
-        Opacity = Opacity, ShowLabel = ShowLabel, Thickness = Thickness
+        Opacity = Opacity, ShowLabel = ShowLabel, IsVisible = IsVisible,
+        IsLocked = IsLocked, ShowTrace = ShowTrace,
+        Trace = Trace.Select(value => value.Copy()).ToList(), Thickness = Thickness,
+        LabelOffsetX = LabelOffsetX, LabelOffsetY = LabelOffsetY
     };
 }
 
