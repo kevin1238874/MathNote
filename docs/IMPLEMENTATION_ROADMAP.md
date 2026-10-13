@@ -1,6 +1,6 @@
 # MathNote implementation roadmap
 
-Updated: 2026-10-12
+Updated: 2026-10-13
 
 This document turns the product brief into verifiable delivery phases. A feature is marked
 `Complete` only when the end-to-end workflow works, persists correctly, and has a regression
@@ -237,3 +237,14 @@ Delivered in the final Phase 2 increment:
 
 Future work: GPU-accelerated solid 3D rendering, general 3D intersections, notebook-wide
 virtualization, PDF annotation and automated GUI/stylus tests.
+
+## Phase 11 backlog — unified mathematical objects
+
+- Restore graph Roots, Inflections and Asymptotes after their numerical algorithms, option
+  forms and object lifecycle reach the same quality as the retained analysis tools.
+- Replace the temporary Clear results command with object-level selection, visibility and
+  deletion so calculated objects behave consistently with geometry.
+- Unify graph functions, calculated points/curves and 2D geometry behind one construction
+  model, allowing geometry tools to target plotted functions without conversion.
+- Add a full math-layout renderer and richer LaTeX editor beyond the lightweight LaTeX-friendly
+  input normalisation and compiled preview delivered in the current graph editor.

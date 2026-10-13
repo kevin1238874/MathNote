@@ -40,7 +40,7 @@ public sealed record PageListEntry(int Index)
 
 public sealed record GeometryObjectListEntry(
     Guid Id, bool IsPoint, string Name, string Kind, bool IsVisible, bool IsLocked,
-    string ObjectType = "Geometry")
+    string ObjectType = "Geometry", string Color = "#64748B")
 {
     public string VisibilityGlyph => IsVisible ? "●" : "○";
     public string LockGlyph => IsLocked ? "🔒" : "○";

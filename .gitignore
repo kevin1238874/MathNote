@@ -31,12 +31,12 @@ __pycache__/
 *.db-shm
 *.db-wal
 
-# The canonical application logo is Assets/MathNote.svg. This root file is the
-# original Gemini hand-off and would otherwise duplicate the same source asset.
+# The canonical application logo lives under Assets/Icons/App. This root file
+# was the original Gemini hand-off and duplicates the maintained source asset.
 /gemini-svg.svg
 
-# Only the 32 px application preview and the multi-size ICO are consumed by
+# Only the 32 px and 256 px previews plus the multi-size ICO are consumed by
 # the desktop project. Other sizes are reproducible with scripts/build-icon.ps1.
-/src/MathNote.Desktop/Assets/MathNote-icon-*.png
-!/src/MathNote.Desktop/Assets/MathNote-icon-32.png
-!/src/MathNote.Desktop/Assets/MathNote-icon-256.png
+/src/MathNote.Desktop/Assets/Icons/App/mathnote-*.png
+!/src/MathNote.Desktop/Assets/Icons/App/mathnote-32.png
+!/src/MathNote.Desktop/Assets/Icons/App/mathnote-256.png

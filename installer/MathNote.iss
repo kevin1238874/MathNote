@@ -1,5 +1,5 @@
 #define MyAppName "MathNote"
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "0.6.0"
 #define MyAppExeName "MathNote.exe"
 
 [Setup]
@@ -11,14 +11,14 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\artifacts\installer
-OutputBaseFilename=MathNote_Setup_0.5.0
+OutputBaseFilename=MathNote_Setup_0.6.0
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
-SetupIconFile=..\src\MathNote.Desktop\Assets\MathNote.ico
+SetupIconFile=..\src\MathNote.Desktop\Assets\Icons\App\mathnote.ico
 VersionInfoVersion={#MyAppVersion}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog

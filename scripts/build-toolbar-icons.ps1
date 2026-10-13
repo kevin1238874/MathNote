@@ -1,6 +1,6 @@
 param(
-    [string]$InputDirectory = (Join-Path $PSScriptRoot "..\MathNote_Icons"),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot "..\src\MathNote.Desktop\Assets\ToolIcons"),
+    [string]$InputDirectory = (Join-Path $PSScriptRoot "..\src\MathNote.Desktop\Assets\Icons\Toolbar\Source"),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot "..\src\MathNote.Desktop\Assets\Icons\Toolbar"),
     [ValidateRange(24, 256)]
     [int]$Size = 64
 )

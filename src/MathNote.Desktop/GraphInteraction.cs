@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.IO;
 using System.Collections.Concurrent;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -21,6 +23,8 @@ public partial class MainWindow
     private static readonly ConcurrentDictionary<string, RealExpression> GraphExpressionCache =
         new(StringComparer.Ordinal);
     private Guid? _selectedGraphId;
+    private Guid? _selectedGraphExpressionId;
+    private Guid? _selectedGraphAnalysisId;
     private bool _graphEditMode;
     private bool _graphDragging;
     private bool _graphResizing;
@@ -50,7 +54,7 @@ public partial class MainWindow
         {
             Name = $"Graph {_document.Graphs.Count + 1}",
             X = 145, Y = PageTop(page) + 150,
-            Expressions = [new GraphExpression { Expression = "x^2", Color = GraphPalette[0] }]
+            Expressions = [new GraphExpression { Name = "f_1", Expression = "x^2", Color = GraphPalette[0] }]
         };
         _document.Graphs.Add(graph);
         SetTool(ToolMode.Move);
@@ -104,12 +108,15 @@ public partial class MainWindow
             GraphGridCheck.IsChecked = graph.ShowGrid;
             GraphAxesCheck.IsChecked = graph.ShowAxes;
             GraphExpressionRows.Children.Clear();
+            EnsureGraphExpressionNames(graph);
             foreach (var expression in graph.Expressions)
                 GraphExpressionRows.Children.Add(CreateExpressionRow(graph, expression));
             GraphSliderRows.Children.Clear();
             foreach (var slider in graph.Sliders)
                 GraphSliderRows.Children.Add(CreateSliderRow(graph, slider));
-            RefreshGraphAnalysisSelectors(graph);
+            GraphAnalysisText.Text = graph.Analysis.Count == 0
+                ? "Choose a tool. Each tool opens its own options."
+                : $"{graph.Analysis.Count} analysis object(s) are stored with this graph.";
         }
         finally { _refreshingGraphEditor = false; }
     }
@@ -118,6 +125,7 @@ public partial class MainWindow
     {
         var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
@@ -132,19 +140,34 @@ public partial class MainWindow
             RecordChange(); RenderNotebook();
         };
         grid.Children.Add(visible);
-        var input = new TextBox { Text = expression.Expression, Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(input, 1); grid.Children.Add(input);
+        var name = new TextBlock
+        {
+            Text = expression.Name, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#334155"),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0)
+        };
+        Grid.SetColumn(name, 1); grid.Children.Add(name);
+        var expressionPanel = new StackPanel();
+        var input = new TextBox { Text = expression.Expression, Height = 34, VerticalContentAlignment = VerticalAlignment.Center };
+        var preview = new TextBlock
+        {
+            Text = $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}",
+            FontSize = 11, Foreground = BrushOf("#64748B"), Margin = new Thickness(3, 3, 2, 1),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        expressionPanel.Children.Add(input); expressionPanel.Children.Add(preview);
+        Grid.SetColumn(expressionPanel, 2); grid.Children.Add(expressionPanel);
         input.KeyDown += (_, args) => { if (args.Key == Key.Enter) { Apply(); args.Handled = true; } };
         input.LostFocus += (_, _) => Apply();
         void Apply()
         {
-            string value = input.Text.Trim();
+            string value = NormalizeGraphInput(input.Text);
             try
             {
                 var compiled = ValidateGraphExpression(value);
                 input.BorderBrush = BrushOf("#D8DEE8");
                 if (expression.Expression == value) return;
                 expression.Expression = value;
+                preview.Text = $"{expression.Name}: y = {DisplayGraphExpression(value)}";
                 EnsureAutomaticSliders(graph, compiled.SelectMany(item => item.Variables));
                 RecordChange(); RefreshGraphEditor(); RenderNotebook();
             }
@@ -160,14 +183,8 @@ public partial class MainWindow
             Background = BrushOf(expression.Color), BorderBrush = BrushOf("#CBD5E1"),
             ToolTip = "Change colour"
         };
-        color.Click += (_, _) =>
-        {
-            int index = Array.FindIndex(GraphPalette, value =>
-                value.Equals(expression.Color, StringComparison.OrdinalIgnoreCase));
-            expression.Color = GraphPalette[(index + 1 + GraphPalette.Length) % GraphPalette.Length];
-            color.Background = BrushOf(expression.Color); RecordChange(); RenderNotebook();
-        };
-        Grid.SetColumn(color, 2); grid.Children.Add(color);
+        color.Click += (_, _) => OpenGraphColorMenu(color, expression);
+        Grid.SetColumn(color, 3); grid.Children.Add(color);
         var delete = new Button
         {
             Content = "×", Width = 30, Height = 30, Margin = new Thickness(3),
@@ -180,7 +197,7 @@ public partial class MainWindow
             graph.Analysis.RemoveAll(value => value.FirstExpressionId == expression.Id || value.SecondExpressionId == expression.Id);
             RecordChange(); RefreshGraphEditor(); RenderNotebook();
         };
-        Grid.SetColumn(delete, 3); grid.Children.Add(delete);
+        Grid.SetColumn(delete, 4); grid.Children.Add(delete);
         return new Border
         {
             Background = Brushes.White, BorderBrush = BrushOf("#E2E8F0"), BorderThickness = new Thickness(1),
@@ -234,22 +251,115 @@ public partial class MainWindow
         AddGraphExpression(); e.Handled = true;
     }
 
+    private void GraphExpressionBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (GraphInputPreview is null || GraphExpressionBox is null) return;
+        string normalized = NormalizeGraphInput(GraphExpressionBox.Text);
+        GraphInputPreview.Text = normalized.Length == 0
+            ? "Type an expression or LaTeX such as \\frac{x^2}{2}."
+            : $"Preview  y = {DisplayGraphExpression(normalized)}";
+    }
+
     private void AddGraphExpression()
     {
         var graph = SelectedGraph;
         if (graph is null) return;
-        string expression = GraphExpressionBox.Text.Trim();
+        string expression = NormalizeGraphInput(GraphExpressionBox.Text);
         IReadOnlyList<RealExpression> compiled;
         try { compiled = ValidateGraphExpression(expression); }
         catch (FormatException ex) { GraphAnalysisText.Text = ex.Message; return; }
         graph.Expressions.Add(new GraphExpression
         {
+            Name = NextGraphExpressionName(graph),
             Expression = expression,
             Color = GraphPalette[graph.Expressions.Count % GraphPalette.Length]
         });
         EnsureAutomaticSliders(graph, compiled.SelectMany(item => item.Variables));
         GraphExpressionBox.Text = "y = ";
         RecordChange(); RefreshGraphEditor(); RenderNotebook();
+    }
+
+    private static string NextGraphExpressionName(GraphWidget graph, int? legacyIndex = null)
+    {
+        int number = legacyIndex is int supplied ? supplied + 1 : 1;
+        var used = graph.Expressions.Select(value => value.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        while (used.Contains($"f_{number}")) number++;
+        return $"f_{number}";
+    }
+
+    private static void EnsureGraphExpressionNames(GraphWidget graph)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int index = 0; index < graph.Expressions.Count; index++)
+        {
+            var expression = graph.Expressions[index];
+            if (string.IsNullOrWhiteSpace(expression.Name) || !used.Add(expression.Name))
+            {
+                int number = index + 1;
+                while (!used.Add($"f_{number}")) number++;
+                expression.Name = $"f_{number}";
+            }
+        }
+    }
+
+    private static string DisplayGraphExpression(string raw)
+    {
+        raw = NormalizeGraphInput(raw);
+        if (raw.StartsWith("y=", StringComparison.OrdinalIgnoreCase)) raw = raw[2..];
+        return raw.Replace("*", "·", StringComparison.Ordinal).Replace("^2", "²", StringComparison.Ordinal)
+            .Replace("^3", "³", StringComparison.Ordinal);
+    }
+
+    private static string NormalizeGraphInput(string raw)
+    {
+        raw = raw.Trim();
+        int colon = raw.IndexOf(':');
+        if (colon > 0 && Regex.IsMatch(raw[..colon].Trim(), @"^[a-zA-Z]+_?\{?\d+\}?$"))
+            raw = raw[(colon + 1)..].Trim();
+        raw = raw.Replace(@"\left", "", StringComparison.Ordinal)
+            .Replace(@"\right", "", StringComparison.Ordinal)
+            .Replace(@"\cdot", "*", StringComparison.Ordinal)
+            .Replace(@"\times", "*", StringComparison.Ordinal)
+            .Replace(@"\pi", "pi", StringComparison.Ordinal);
+        for (int pass = 0; pass < 8; pass++)
+        {
+            string next = Regex.Replace(raw, @"\\frac\{([^{}]+)\}\{([^{}]+)\}", "(($1)/($2))");
+            next = Regex.Replace(next, @"\\sqrt\{([^{}]+)\}", "sqrt($1)");
+            if (next == raw) break;
+            raw = next;
+        }
+        raw = Regex.Replace(raw, @"\^\{([^{}]+)\}", "^($1)");
+        return raw.Replace("{", "(", StringComparison.Ordinal).Replace("}", ")", StringComparison.Ordinal)
+            .Replace(" ", "", StringComparison.Ordinal);
+    }
+
+    private void OpenGraphColorMenu(Button owner, GraphExpression expression)
+    {
+        var menu = new ContextMenu
+        {
+            PlacementTarget = owner,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            HasDropShadow = true
+        };
+        foreach (string value in GraphPalette)
+        {
+            var swatch = new Border
+            {
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(6), Background = BrushOf(value),
+                BorderBrush = value.Equals(expression.Color, StringComparison.OrdinalIgnoreCase)
+                    ? BrushOf("#111827") : BrushOf("#CBD5E1"),
+                BorderThickness = new Thickness(value.Equals(expression.Color, StringComparison.OrdinalIgnoreCase) ? 2 : 1)
+            };
+            var item = new MenuItem { Header = value, Icon = swatch, Tag = value };
+            item.Click += (_, _) =>
+            {
+                expression.Color = value;
+                owner.Background = BrushOf(value);
+                RecordChange(); RefreshObjectList(); RenderNotebook();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
     }
 
     private static void EnsureAutomaticSliders(GraphWidget graph, IEnumerable<string> variables)
@@ -262,7 +372,7 @@ public partial class MainWindow
 
     private static IReadOnlyList<RealExpression> ValidateGraphExpression(string raw)
     {
-        raw = raw.Trim();
+        raw = NormalizeGraphInput(raw);
         if (raw.Length == 0) throw new FormatException("Enter a graph expression.");
         string lower = raw.ToLowerInvariant();
         if (raw.StartsWith('(') && raw.EndsWith(')') && raw.Contains(','))
@@ -341,7 +451,8 @@ public partial class MainWindow
         for (int index = 0; index < graph.Expressions.Count; index++)
         {
             var expression = graph.Expressions[index];
-            string label = $"{index + 1}. {expression.Expression}" + (expression.IsVisible ? "" : "  (hidden)");
+            string label = $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}" +
+                (expression.IsVisible ? "" : "  (hidden)");
             GraphAnalysisFirstCombo.Items.Add(new ComboBoxItem { Content = label, Tag = expression.Id });
             GraphAnalysisSecondCombo.Items.Add(new ComboBoxItem { Content = label, Tag = expression.Id });
         }
@@ -386,6 +497,137 @@ public partial class MainWindow
         return ExpressionEvaluator.CompileExpression(raw);
     }
 
+    private sealed record GraphToolRequest(
+        IReadOnlyList<GraphExpression> Expressions,
+        IReadOnlyDictionary<string, double> Values);
+
+    private GraphToolRequest? ShowGraphToolDialog(GraphWidget graph, string title,
+        bool multiple, bool pair, params (string Key, string Label, double Initial)[] fields)
+    {
+        if (graph.Expressions.Count == 0)
+        {
+            GraphAnalysisText.Text = "Add at least one function first.";
+            return null;
+        }
+
+        var selected = new List<GraphExpression>();
+        var root = new StackPanel { Margin = new Thickness(22) };
+        root.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 21, FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#0F172A"), Margin = new Thickness(0, 0, 0, 3)
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = pair ? "Choose two functions to compare." : multiple
+                ? "Choose one or more functions." : "Choose the source function.",
+            Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 0, 0, 14)
+        });
+
+        ComboBox? first = null, second = null;
+        var checks = new List<(CheckBox Check, GraphExpression Expression)>();
+        if (pair)
+        {
+            first = FunctionCombo(graph, 0);
+            second = FunctionCombo(graph, graph.Expressions.Count > 1 ? 1 : 0);
+            root.Children.Add(FieldLabel("Function A")); root.Children.Add(first);
+            root.Children.Add(FieldLabel("Function B")); root.Children.Add(second);
+        }
+        else if (multiple)
+        {
+            var choices = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            foreach (var expression in graph.Expressions)
+            {
+                var check = new CheckBox
+                {
+                    Content = $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}",
+                    IsChecked = expression.IsVisible, Margin = new Thickness(0, 4, 18, 4),
+                    MinWidth = 180
+                };
+                checks.Add((check, expression)); choices.Children.Add(check);
+            }
+            root.Children.Add(choices);
+        }
+        else
+        {
+            first = FunctionCombo(graph, 0);
+            root.Children.Add(FieldLabel("Function")); root.Children.Add(first);
+        }
+
+        var inputs = new Dictionary<string, TextBox>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            root.Children.Add(FieldLabel(field.Label));
+            var input = new TextBox
+            {
+                Text = field.Initial.ToString("0.######", CultureInfo.InvariantCulture),
+                Height = 36, VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 3, 0, 8)
+            };
+            inputs[field.Key] = input; root.Children.Add(input);
+        }
+        var error = new TextBlock { Foreground = BrushOf("#B42318"), Margin = new Thickness(0, 4, 0, 4), TextWrapping = TextWrapping.Wrap };
+        root.Children.Add(error);
+        var ok = new Button { Content = "Apply", Width = 94, Height = 36, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Width = 94, Height = 36, IsCancel = true };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(cancel); buttons.Children.Add(ok); root.Children.Add(buttons);
+        var dialog = new Window
+        {
+            Owner = this, Title = title, Width = 470,
+            Height = System.Math.Min(650, 255 + fields.Length * 58 + (multiple ? 80 : pair ? 100 : 55)),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+            Background = BrushOf("#F8FAFC"), Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+        };
+        IReadOnlyDictionary<string, double>? values = null;
+        ok.Click += (_, _) =>
+        {
+            selected.Clear();
+            if (pair)
+            {
+                if (first?.SelectedItem is GraphExpression a) selected.Add(a);
+                if (second?.SelectedItem is GraphExpression b) selected.Add(b);
+                if (selected.Count != 2 || selected[0].Id == selected[1].Id)
+                { error.Text = "Choose two different functions."; return; }
+            }
+            else if (multiple) selected.AddRange(checks.Where(value => value.Check.IsChecked == true).Select(value => value.Expression));
+            else if (first?.SelectedItem is GraphExpression source) selected.Add(source);
+            if (selected.Count == 0) { error.Text = "Choose at least one function."; return; }
+            var parsed = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var field in fields)
+            {
+                if ((!double.TryParse(inputs[field.Key].Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) &&
+                     !double.TryParse(inputs[field.Key].Text, NumberStyles.Float, CultureInfo.CurrentCulture, out value)) ||
+                    !double.IsFinite(value))
+                { error.Text = $"{field.Label} must be a valid number."; return; }
+                parsed[field.Key] = value;
+            }
+            if (parsed.TryGetValue("start", out double start) && parsed.TryGetValue("end", out double end) && end <= start)
+            { error.Text = "End must be greater than start."; return; }
+            if (parsed.TryGetValue("step", out double step) && step <= 0)
+            { error.Text = "Step must be greater than zero."; return; }
+            values = parsed; dialog.DialogResult = true;
+        };
+        return dialog.ShowDialog() == true && values is not null
+            ? new GraphToolRequest(selected.ToList(), values) : null;
+
+        static TextBlock FieldLabel(string text) => new()
+        {
+            Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#475569"), Margin = new Thickness(0, 5, 0, 0)
+        };
+        static ComboBox FunctionCombo(GraphWidget source, int selectedIndex)
+        {
+            var combo = new ComboBox
+            {
+                Height = 38, Margin = new Thickness(0, 3, 0, 9),
+                DisplayMemberPath = nameof(GraphExpression.Name), ItemsSource = source.Expressions
+            };
+            combo.SelectedIndex = System.Math.Clamp(selectedIndex, 0, source.Expressions.Count - 1);
+            return combo;
+        }
+    }
+
     private void GraphRoots_Click(object sender, RoutedEventArgs e)
     {
         var graph = SelectedGraph;
@@ -411,20 +653,27 @@ public partial class MainWindow
     private void GraphExtrema_Click(object sender, RoutedEventArgs e)
     {
         var graph = SelectedGraph;
-        var source = graph is null ? null : SelectedAnalysisExpression(graph, GraphAnalysisFirstCombo);
-        if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
+        if (graph is null) return;
+        var request = ShowGraphToolDialog(graph, "Find extrema", true, false,
+            ("start", "Start x", graph.XMin), ("end", "End x", graph.XMax));
+        if (request is null) return;
         try
         {
-            var extrema = GraphComputationService.Extrema(CompileAnalysisExpression(source),
-                graph.XMin, graph.XMax, GraphParameters(graph));
-            graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Extremum && value.FirstExpressionId == source.Id);
-            graph.Analysis.AddRange(extrema.Select((point, index) => new GraphAnalysisObject
+            var messages = new List<string>();
+            foreach (var source in request.Expressions)
             {
-                Kind = GraphAnalysisKind.Extremum, FirstExpressionId = source.Id, X = point.X, Y = point.Y,
-                Label = $"E{index + 1}", Color = source.Color
-            }));
-            GraphAnalysisText.Text = extrema.Count == 0 ? "No sampled extremum is visible." :
-                string.Join("   ", extrema.Select(value => $"({value.X:0.###}, {value.Y:0.###})"));
+                var extrema = GraphComputationService.Extrema(CompileAnalysisExpression(source),
+                    request.Values["start"], request.Values["end"], GraphParameters(graph));
+                graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Extremum && value.FirstExpressionId == source.Id);
+                graph.Analysis.AddRange(extrema.Select((point, index) => new GraphAnalysisObject
+                {
+                    Kind = GraphAnalysisKind.Extremum, FirstExpressionId = source.Id, X = point.X, Y = point.Y,
+                    Label = $"E_{index + 1}({source.Name})", Color = source.Color
+                }));
+                messages.Add(extrema.Count == 0 ? $"{source.Name}: none" :
+                    $"{source.Name}: " + string.Join(", ", extrema.Select(value => $"({value.X:0.###}, {value.Y:0.###})")));
+            }
+            GraphAnalysisText.Text = string.Join("   ", messages);
             RecordChange(); RenderNotebook();
         }
         catch (FormatException ex) { GraphAnalysisText.Text = ex.Message; }
@@ -477,45 +726,81 @@ public partial class MainWindow
     private void GraphTable_Click(object sender, RoutedEventArgs e)
     {
         var graph = SelectedGraph;
-        var source = graph is null ? null : SelectedAnalysisExpression(graph, GraphAnalysisFirstCombo);
-        if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
-        double? start = PromptForNumber("Table start x", graph.XMin, graph.XMin, graph.XMax);
-        if (start is null) return;
-        double? end = PromptForNumber("Table end x", graph.XMax, start.Value, graph.XMax);
-        if (end is null) return;
-        double defaultStep = System.Math.Max(.001, (end.Value - start.Value) / 10);
-        double? step = PromptForNumber("Table step", defaultStep, .000001, System.Math.Max(.000001, end.Value - start.Value));
-        if (step is null) return;
-        try
-        {
-            var values = GraphComputationService.ValueTable(CompileAnalysisExpression(source), start.Value,
-                end.Value, step.Value, GraphParameters(graph));
-            GraphAnalysisText.Text = string.Join("   ", values.Take(12).Select(value =>
-                $"{value.X:0.###} → {(double.IsFinite(value.Y) ? value.Y.ToString("0.######", CultureInfo.CurrentCulture) : "undefined")}")) +
-                (values.Count > 12 ? $"   … ({values.Count} rows)" : "");
-            var dialog = new SaveFileDialog { Filter = "CSV table (*.csv)|*.csv", FileName = $"{graph.Name}-table.csv" };
-            if (dialog.ShowDialog(this) == true)
-                File.WriteAllLines(dialog.FileName, new[] { "x,y" }.Concat(values.Select(value =>
-                    $"{value.X.ToString("R", CultureInfo.InvariantCulture)},{value.Y.ToString("R", CultureInfo.InvariantCulture)}")));
-        }
+        if (graph is null || _document is null) return;
+        var request = ShowGraphToolDialog(graph, "Create value table", true, false,
+            ("start", "Start x", graph.XMin), ("end", "End x", graph.XMax),
+            ("step", "Step", System.Math.Max(.001, (graph.XMax - graph.XMin) / 10)));
+        if (request is null) return;
+        try { InsertGraphValueTable(graph, request); }
         catch (Exception ex) { GraphAnalysisText.Text = ex.Message; }
+    }
+
+    private void InsertGraphValueTable(GraphWidget graph, GraphToolRequest request)
+    {
+        if (_document is null) return;
+        double start = request.Values["start"], end = request.Values["end"], step = request.Values["step"];
+        int rowCount = (int)System.Math.Floor((end - start) / step + 0.0000001) + 1;
+        if (rowCount is < 1 or > 250)
+            throw new InvalidOperationException("Choose a range and step that produce between 1 and 250 rows.");
+        var compiled = request.Expressions.Select(source => (Source: source,
+            Expression: CompileAnalysisExpression(source))).ToList();
+        var parameters = GraphParameters(graph);
+        const int columnWidth = 14;
+        static string Cell(string value) => value.Length > columnWidth - 1
+            ? value[..(columnWidth - 2)] + "…" : value.PadLeft(columnWidth);
+        var text = new StringBuilder();
+        text.Append(Cell("x"));
+        foreach (var item in compiled) text.Append(" │ ").Append(Cell(item.Source.Name));
+        text.AppendLine();
+        text.Append(new string('─', columnWidth));
+        foreach (var _ in compiled) text.Append("─┼─").Append(new string('─', columnWidth));
+        text.AppendLine();
+        for (int row = 0; row < rowCount; row++)
+        {
+            double x = System.Math.Min(end, start + row * step);
+            text.Append(Cell(x.ToString("0.######", CultureInfo.InvariantCulture)));
+            foreach (var item in compiled)
+            {
+                double y = item.Expression.Evaluate(x, parameters);
+                text.Append(" │ ").Append(Cell(double.IsFinite(y)
+                    ? y.ToString("0.######", CultureInfo.InvariantCulture) : "undefined"));
+            }
+            if (row + 1 < rowCount) text.AppendLine();
+        }
+        int tableNumber = _document.TextWidgets.Count(value => value.Kind == TextWidgetKind.ValueTable) + 1;
+        double width = System.Math.Min(760, 55 + (compiled.Count + 1) * 125);
+        double pageBottom = PageTop(CurrentPageIndex()) + PageHeight;
+        double yPosition = graph.Y + graph.Height + 22;
+        double height = System.Math.Min(560, 56 + rowCount * 19);
+        if (yPosition + height > pageBottom - 20) yPosition = PageTop(CurrentPageIndex()) + 90;
+        var table = new TextWidget
+        {
+            Name = $"Value table {tableNumber}", Kind = TextWidgetKind.ValueTable,
+            Text = text.ToString(), FontFamily = "Cascadia Mono", FontSize = 13,
+            X = System.Math.Clamp(graph.X, 10, PageWidth - width - 10), Y = yPosition,
+            Width = width, Height = height, BackgroundColor = "#FFF8FAFC", Color = "#0F172A"
+        };
+        _document.TextWidgets.Add(table);
+        _selectedTextWidgetId = table.Id;
+        _selectedGraphExpressionId = null; _selectedGraphAnalysisId = null;
+        GraphAnalysisText.Text = $"Inserted {table.Name}: {rowCount} rows × {compiled.Count} function(s).";
+        RecordChange(); RenderNotebook();
     }
 
     private void GraphIntersections_Click(object sender, RoutedEventArgs e)
     {
         var graph = SelectedGraph;
         if (graph is null) return;
-        var first = SelectedAnalysisExpression(graph, GraphAnalysisFirstCombo);
-        var second = SelectedAnalysisExpression(graph, GraphAnalysisSecondCombo);
-        if (first is null || second is null)
-        { GraphAnalysisText.Text = "Choose Function A and Function B."; return; }
-        if (first.Id == second.Id)
-        { GraphAnalysisText.Text = "Choose two different functions."; return; }
+        var request = ShowGraphToolDialog(graph, "Find intersections", false, true,
+            ("start", "Start x", graph.XMin), ("end", "End x", graph.XMax));
+        if (request is null) return;
+        var first = request.Expressions[0];
+        var second = request.Expressions[1];
         try
         {
             var points = GraphComputationService.Intersections(
                 CompileAnalysisExpression(first), CompileAnalysisExpression(second),
-                graph.XMin, graph.XMax, GraphParameters(graph));
+                request.Values["start"], request.Values["end"], GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Intersection &&
                 ((value.FirstExpressionId == first.Id && value.SecondExpressionId == second.Id) ||
                  (value.FirstExpressionId == second.Id && value.SecondExpressionId == first.Id)));
@@ -523,7 +808,7 @@ public partial class MainWindow
             {
                 Kind = GraphAnalysisKind.Intersection, FirstExpressionId = first.Id,
                 SecondExpressionId = second.Id, X = point.X, Y = point.Y,
-                Label = $"I{index + 1}", Color = "#DC2626"
+                Label = $"I_{index + 1}({first.Name},{second.Name})", Color = "#DC2626"
             }));
             GraphAnalysisText.Text = points.Count == 0 ? "No intersection is visible." :
                 string.Join("   ", points.Select(value => $"({value.X:0.###}, {value.Y:0.###})"));
@@ -535,22 +820,24 @@ public partial class MainWindow
     private void GraphDerivative_Click(object sender, RoutedEventArgs e)
     {
         var graph = SelectedGraph;
-        var source = graph is null ? null : SelectedAnalysisExpression(graph, GraphAnalysisFirstCombo);
-        if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
-        double? x = PromptForNumber("Derivative at x", 0, graph.XMin, graph.XMax);
-        if (x is null) return;
+        if (graph is null) return;
+        var request = ShowGraphToolDialog(graph, "Derivative at a point", false, false,
+            ("x", "Evaluate at x", 0));
+        if (request is null) return;
+        var source = request.Expressions[0];
+        double x = request.Values["x"];
         try
         {
             var expression = CompileAnalysisExpression(source);
-            double y = expression.Evaluate(x.Value, GraphParameters(graph));
-            double slope = GraphComputationService.Derivative(expression, x.Value, GraphParameters(graph));
+            double y = expression.Evaluate(x, GraphParameters(graph));
+            double slope = GraphComputationService.Derivative(expression, x, GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Derivative && value.FirstExpressionId == source.Id);
             graph.Analysis.Add(new GraphAnalysisObject
             {
                 Kind = GraphAnalysisKind.Derivative, FirstExpressionId = source.Id,
-                X = x.Value, Y = y, EndX = slope, Label = $"f′={slope:0.###}", Color = source.Color
+                X = x, Y = y, EndX = slope, Label = $"{source.Name}′({x:0.###})={slope:0.###}", Color = source.Color
             });
-            GraphAnalysisText.Text = $"f′({x.Value:0.###}) = {slope:0.###}";
+            GraphAnalysisText.Text = $"{source.Name}′({x:0.###}) = {slope:0.###}";
             RecordChange(); RenderNotebook();
         }
         catch (FormatException ex) { GraphAnalysisText.Text = ex.Message; }
@@ -559,21 +846,21 @@ public partial class MainWindow
     private void GraphIntegral_Click(object sender, RoutedEventArgs e)
     {
         var graph = SelectedGraph;
-        var source = graph is null ? null : SelectedAnalysisExpression(graph, GraphAnalysisFirstCombo);
-        if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
-        double? start = PromptForNumber("Integral start", 0, graph.XMin, graph.XMax);
-        if (start is null) return;
-        double? end = PromptForNumber("Integral end", 1, graph.XMin, graph.XMax);
-        if (end is null) return;
+        if (graph is null) return;
+        var request = ShowGraphToolDialog(graph, "Definite integral", false, false,
+            ("start", "Lower bound", 0), ("end", "Upper bound", 1));
+        if (request is null) return;
+        var source = request.Expressions[0];
+        double start = request.Values["start"], end = request.Values["end"];
         try
         {
             double value = GraphComputationService.Integral(CompileAnalysisExpression(source),
-                start.Value, end.Value, GraphParameters(graph));
+                start, end, GraphParameters(graph));
             graph.Analysis.RemoveAll(item => item.Kind == GraphAnalysisKind.Integral && item.FirstExpressionId == source.Id);
             graph.Analysis.Add(new GraphAnalysisObject
             {
                 Kind = GraphAnalysisKind.Integral, FirstExpressionId = source.Id,
-                X = start.Value, EndX = end.Value, Y = value, Label = $"∫={value:0.###}", Color = source.Color
+                X = start, EndX = end, Y = value, Label = $"∫ {source.Name}={value:0.###}", Color = source.Color
             });
             GraphAnalysisText.Text = double.IsFinite(value) ? $"Integral = {value:0.######}" : "Integral is undefined across this interval.";
             RecordChange(); RenderNotebook();
@@ -664,6 +951,8 @@ public partial class MainWindow
         if (graph.IsLocked) { _viewModel.StatusText = "Unlock the graph before deleting it"; return true; }
         _document.Graphs.Remove(graph);
         _selectedGraphId = null;
+        _selectedGraphExpressionId = null;
+        _selectedGraphAnalysisId = null;
         CloseGraphEditor(false);
         RecordChange(); RenderNotebook();
         _viewModel.StatusText = "Graph deleted";
@@ -736,6 +1025,7 @@ public partial class MainWindow
 
     private FrameworkElement CreateGraphVisual(GraphWidget graph, bool selected)
     {
+        EnsureSquareGraphViewport(graph, graph.Width - 2, graph.Height - 40);
         var root = new Grid { Width = graph.Width, Height = graph.Height, Background = Brushes.White };
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(38) });
         root.RowDefinitions.Add(new RowDefinition());
@@ -804,32 +1094,77 @@ public partial class MainWindow
         return border;
     }
 
-    private static void RenderGraphPlane(GraphWidget graph, Canvas plot)
+    private static void EnsureSquareGraphViewport(GraphWidget graph, double width, double height)
+    {
+        width = System.Math.Max(1, width); height = System.Math.Max(1, height);
+        double xSpan = graph.XMax - graph.XMin, ySpan = graph.YMax - graph.YMin;
+        if (!(xSpan > 0) || !(ySpan > 0)) return;
+        double unitsPerPixel = System.Math.Max(xSpan / width, ySpan / height);
+        double xCenter = (graph.XMin + graph.XMax) / 2;
+        double yCenter = (graph.YMin + graph.YMax) / 2;
+        double targetX = unitsPerPixel * width, targetY = unitsPerPixel * height;
+        graph.XMin = xCenter - targetX / 2; graph.XMax = xCenter + targetX / 2;
+        graph.YMin = yCenter - targetY / 2; graph.YMax = yCenter + targetY / 2;
+    }
+
+    private void RenderGraphPlane(GraphWidget graph, Canvas plot)
     {
         double width = plot.Width, height = plot.Height;
         double MapX(double x) => (x - graph.XMin) / (graph.XMax - graph.XMin) * width;
         double MapY(double y) => height - (y - graph.YMin) / (graph.YMax - graph.YMin) * height;
         void AddLine(double x1, double y1, double x2, double y2, string color, double thickness)
             => plot.Children.Add(new Line { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = BrushOf(color), StrokeThickness = thickness });
-        static double NiceStep(double span)
+        static double NiceStep(double target)
         {
-            double raw = span / 8;
-            double power = System.Math.Pow(10, System.Math.Floor(System.Math.Log10(raw)));
-            double value = raw / power;
+            double power = System.Math.Pow(10, System.Math.Floor(System.Math.Log10(target)));
+            double value = target / power;
             return (value < 2 ? 1 : value < 5 ? 2 : 5) * power;
         }
+        static string Tick(double value, double step)
+        {
+            if (System.Math.Abs(value) < step * 0.0001) return "0";
+            int decimals = System.Math.Clamp((int)System.Math.Ceiling(-System.Math.Log10(step)), 0, 8);
+            return value.ToString(decimals == 0 ? "0" : $"0.{new string('#', decimals)}", CultureInfo.InvariantCulture);
+        }
+        double unitsPerPixel = (graph.XMax - graph.XMin) / width;
+        double majorStep = NiceStep(unitsPerPixel * 74);
+        double minorStep = majorStep / 5;
         if (graph.ShowGrid)
         {
-            double xStep = NiceStep(graph.XMax - graph.XMin), yStep = NiceStep(graph.YMax - graph.YMin);
-            for (double x = System.Math.Ceiling(graph.XMin / xStep) * xStep; x <= graph.XMax; x += xStep)
-                AddLine(MapX(x), 0, MapX(x), height, "#E9EEF7", 0.8);
-            for (double y = System.Math.Ceiling(graph.YMin / yStep) * yStep; y <= graph.YMax; y += yStep)
-                AddLine(0, MapY(y), width, MapY(y), "#E9EEF7", 0.8);
+            for (double x = System.Math.Ceiling(graph.XMin / minorStep) * minorStep; x <= graph.XMax + minorStep * .1; x += minorStep)
+            {
+                bool major = System.Math.Abs(x / majorStep - System.Math.Round(x / majorStep)) < .0001;
+                AddLine(MapX(x), 0, MapX(x), height, major ? "#C8CED8" : "#E8EBF0", major ? 1.05 : .55);
+            }
+            for (double y = System.Math.Ceiling(graph.YMin / minorStep) * minorStep; y <= graph.YMax + minorStep * .1; y += minorStep)
+            {
+                bool major = System.Math.Abs(y / majorStep - System.Math.Round(y / majorStep)) < .0001;
+                AddLine(0, MapY(y), width, MapY(y), major ? "#C8CED8" : "#E8EBF0", major ? 1.05 : .55);
+            }
         }
         if (graph.ShowAxes)
         {
             if (graph.YMin <= 0 && graph.YMax >= 0) AddLine(0, MapY(0), width, MapY(0), "#64748B", 1.25);
             if (graph.XMin <= 0 && graph.XMax >= 0) AddLine(MapX(0), 0, MapX(0), height, "#64748B", 1.25);
+            double xAxisY = graph.YMin <= 0 && graph.YMax >= 0 ? MapY(0) : (graph.YMin > 0 ? height - 18 : 2);
+            double yAxisX = graph.XMin <= 0 && graph.XMax >= 0 ? MapX(0) : (graph.XMin > 0 ? 2 : width - 34);
+            for (double x = System.Math.Ceiling(graph.XMin / majorStep) * majorStep; x <= graph.XMax + majorStep * .1; x += majorStep)
+            {
+                var label = new TextBlock { Text = Tick(x, majorStep), FontSize = 10.5, Foreground = BrushOf("#4B5563"), Background = BrushOf("#FFFFFF", .72) };
+                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Canvas.SetLeft(label, System.Math.Clamp(MapX(x) - label.DesiredSize.Width / 2, 1, width - label.DesiredSize.Width - 1));
+                Canvas.SetTop(label, System.Math.Clamp(xAxisY + 3, 1, height - 17));
+                plot.Children.Add(label);
+            }
+            for (double y = System.Math.Ceiling(graph.YMin / majorStep) * majorStep; y <= graph.YMax + majorStep * .1; y += majorStep)
+            {
+                if (System.Math.Abs(y) < majorStep * .0001) continue;
+                var label = new TextBlock { Text = Tick(y, majorStep), FontSize = 10.5, Foreground = BrushOf("#4B5563"), Background = BrushOf("#FFFFFF", .72) };
+                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Canvas.SetLeft(label, System.Math.Clamp(yAxisX - label.DesiredSize.Width - 4, 1, width - label.DesiredSize.Width - 1));
+                Canvas.SetTop(label, System.Math.Clamp(MapY(y) - label.DesiredSize.Height / 2, 1, height - label.DesiredSize.Height - 1));
+                plot.Children.Add(label);
+            }
         }
         var parameters = GraphParameters(graph);
         foreach (var function in graph.Expressions.Where(value => value.IsVisible))
@@ -868,7 +1203,8 @@ public partial class MainWindow
                     plot.Children.Add(new Polyline
                     {
                         Points = new PointCollection(segment.Select(value => new Point(MapX(value.X), MapY(value.Y)))),
-                        Stroke = BrushOf(function.Color), StrokeThickness = function.Thickness,
+                        Stroke = BrushOf(function.Color),
+                        StrokeThickness = function.Thickness + (_selectedGraphExpressionId == function.Id ? 1.8 : 0),
                         StrokeLineJoin = PenLineJoin.Round
                     });
             }
@@ -899,8 +1235,9 @@ public partial class MainWindow
                 continue;
             }
             double px = MapX(analysis.X), py = MapY(analysis.Y);
-            var dot = new Ellipse { Width = 9, Height = 9, Fill = BrushOf(analysis.Color), Stroke = Brushes.White, StrokeThickness = 1.5 };
-            Canvas.SetLeft(dot, px - 4.5); Canvas.SetTop(dot, py - 4.5); plot.Children.Add(dot);
+            double dotSize = _selectedGraphAnalysisId == analysis.Id ? 13 : 9;
+            var dot = new Ellipse { Width = dotSize, Height = dotSize, Fill = BrushOf(analysis.Color), Stroke = Brushes.White, StrokeThickness = 1.5 };
+            Canvas.SetLeft(dot, px - dotSize / 2); Canvas.SetTop(dot, py - dotSize / 2); plot.Children.Add(dot);
             var label = new TextBlock
             {
                 Text = $"{analysis.Label} ({analysis.X:0.##}, {analysis.Y:0.##})",
@@ -1089,6 +1426,8 @@ public partial class MainWindow
         if (graph is null) { _selectedGraphId = null; return false; }
         ClearGeometrySelection();
         _selectedGraphId = graph.Id;
+        _selectedGraphExpressionId = null;
+        _selectedGraphAnalysisId = null;
         _graphPointerStart = location;
         _graphStartX = graph.X; _graphStartY = graph.Y;
         _graphStartWidth = graph.Width; _graphStartHeight = graph.Height;

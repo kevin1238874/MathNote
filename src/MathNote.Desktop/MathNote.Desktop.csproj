@@ -6,13 +6,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MathNote</AssemblyName>
-    <Version>0.5.0</Version>
-    <AssemblyVersion>0.5.0.0</AssemblyVersion>
-    <FileVersion>0.5.0.0</FileVersion>
+    <Version>0.6.0</Version>
+    <AssemblyVersion>0.6.0.0</AssemblyVersion>
+    <FileVersion>0.6.0.0</FileVersion>
     <Product>MathNote Dynamic Mathematics Notebook</Product>
     <Authors>MathNote contributors</Authors>
     <Description>Offline ink, dynamic geometry, graphing, CAS, 3D, and statistics notebook for Windows.</Description>
-    <ApplicationIcon>Assets\MathNote.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\Icons\App\mathnote.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MathNote.Domain/MathNote.Domain.csproj" />
@@ -23,10 +23,12 @@
     <ProjectReference Include="../MathNote.Pdf/MathNote.Pdf.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Resource Include="Assets\MathNote.ico" />
-    <Resource Include="Assets\MathNote-icon-32.png" />
-    <Resource Include="Assets\MathNote-icon-256.png" />
-    <Resource Include="Assets\ToolIcons\*.png" />
+    <Resource Include="Assets\Icons\App\mathnote.ico" />
+    <Resource Include="Assets\Icons\App\mathnote-32.png" />
+    <Resource Include="Assets\Icons\App\mathnote-256.png" />
+    <Resource Include="Assets\Icons\Toolbar\*.png" />
+    <None Include="Assets\Icons\App\mathnote.svg" />
+    <None Include="Assets\Icons\Toolbar\Source\*.svg" />
     <None Include="../../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -53,17 +53,22 @@ public partial class MainWindow
             AddCanvasChild(new Border
             {
                 Width = widget.Width, Height = widget.Height,
-                Padding = new Thickness(8, 5, 8, 5),
+                Padding = widget.Kind == TextWidgetKind.ValueTable
+                    ? new Thickness(12, 10, 12, 10) : new Thickness(8, 5, 8, 5),
                 Background = BrushOf(widget.BackgroundColor, widget.Opacity),
-                BorderBrush = _selectedTextWidgetId == widget.Id ? BrushOf("#4F46E5") : Brushes.Transparent,
-                BorderThickness = new Thickness(_selectedTextWidgetId == widget.Id ? 2 : 0),
-                CornerRadius = new CornerRadius(5),
+                BorderBrush = _selectedTextWidgetId == widget.Id
+                    ? BrushOf("#4F46E5")
+                    : widget.Kind == TextWidgetKind.ValueTable ? BrushOf("#CBD5E1") : Brushes.Transparent,
+                BorderThickness = new Thickness(_selectedTextWidgetId == widget.Id
+                    ? 2 : widget.Kind == TextWidgetKind.ValueTable ? 1 : 0),
+                CornerRadius = new CornerRadius(widget.Kind == TextWidgetKind.ValueTable ? 10 : 5),
                 Opacity = widget.Opacity * (ghosted ? 0.2 : 1),
                 IsHitTestVisible = false,
                 Child = new TextBlock
                 {
                     Text = widget.Text, TextWrapping = TextWrapping.Wrap,
-                    FontFamily = new FontFamily(widget.FontFamily), FontSize = widget.FontSize,
+                    FontFamily = new FontFamily(widget.Kind == TextWidgetKind.ValueTable ? "Cascadia Mono" : widget.FontFamily),
+                    FontSize = widget.FontSize,
                     FontWeight = widget.IsBold ? FontWeights.Bold : FontWeights.Normal,
                     FontStyle = widget.IsItalic ? FontStyles.Italic : FontStyles.Normal,
                     Foreground = BrushOf(widget.Color), IsHitTestVisible = false

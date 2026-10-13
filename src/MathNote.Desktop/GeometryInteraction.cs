@@ -34,6 +34,7 @@ public partial class MainWindow
     private bool _selectionClickPending;
     private bool _updatingProperties;
     private bool _stylusEraseButtonDown;
+    private bool _mouseRightInkErase;
     private Guid? _transformSourcePointId;
     private Guid? _transformSourceItemId;
     private Guid? _visualStyleSourcePointId;
@@ -172,6 +173,10 @@ public partial class MainWindow
         if (_document is null) return;
         Board.Width = PageWidth;
         Board.Height = _document.PageCount * PageHeight + (_document.PageCount - 1) * PageGap;
+        BoardHost.Width = Board.Width;
+        BoardHost.Height = Board.Height;
+        InkSelectionOverlay.Width = Board.Width;
+        InkSelectionOverlay.Height = Board.Height;
 
         for (int page = 0; page < _document.PageCount; page++)
         {
@@ -269,6 +274,7 @@ public partial class MainWindow
         RenderNotebookElements();
         SyncObjectListSelection();
         RefreshPageList();
+        UpdateInkSelectionHandles();
     }
 
     private static Brush PaperBackground(PaperStyle style)
@@ -1105,18 +1111,33 @@ public partial class MainWindow
             foreach (var point in _document.Points.Where(point => !IsInternalHelper(point)))
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
                     point.Id, true, point.Label, point.Kind == GeometryPointKind.Free ? "Point" : point.Kind.ToString(),
-                    point.IsVisible, point.IsLocked));
+                    point.IsVisible, point.IsLocked, Color: point.Color));
             foreach (var item in _document.Geometry.Where(item => item.Kind != GeometryKind.Function))
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
                     item.Id, false, string.IsNullOrWhiteSpace(item.Name) ? item.Kind.ToString() : item.Name,
-                    item.Kind.ToString(), item.IsVisible, item.IsLocked));
+                    item.Kind.ToString(), item.IsVisible, item.IsLocked, Color: item.Color));
             foreach (var text in _document.TextWidgets)
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
-                    text.Id, false, text.Text.Replace('\n', ' ').Trim(), "Text box",
+                    text.Id, false,
+                    text.Kind == TextWidgetKind.ValueTable ? text.Name : text.Text.Replace('\n', ' ').Trim(),
+                    text.Kind == TextWidgetKind.ValueTable ? "Value table" : "Text box",
                     text.IsVisible, text.IsLocked, "Text"));
             foreach (var image in _document.ImageWidgets)
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
                     image.Id, false, image.Name, "Image", image.IsVisible, image.IsLocked, "Image"));
+            foreach (var graph in _document.Graphs)
+            {
+                _viewModel.Objects.Add(new GeometryObjectListEntry(
+                    graph.Id, false, graph.Name, "Graph", graph.IsVisible, graph.IsLocked, "Graph"));
+                foreach (var expression in graph.Expressions)
+                    _viewModel.Objects.Add(new GeometryObjectListEntry(
+                        expression.Id, false, $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}",
+                        "Function", expression.IsVisible, false, "GraphExpression", expression.Color));
+                foreach (var analysis in graph.Analysis)
+                    _viewModel.Objects.Add(new GeometryObjectListEntry(
+                        analysis.Id, false, string.IsNullOrWhiteSpace(analysis.Label) ? analysis.Kind.ToString() : analysis.Label,
+                        analysis.Kind.ToString(), analysis.IsVisible, false, "GraphAnalysis", analysis.Color));
+            }
             SyncObjectListSelection();
         }
         finally { _suppressObjectList = false; }
@@ -1128,6 +1149,9 @@ public partial class MainWindow
         var selected = SelectedPointIds().Concat(SelectedItemIds())
             .Concat(_selectedTextWidgetId is Guid textId ? new[] { textId } : Array.Empty<Guid>())
             .Concat(_selectedImageWidgetId is Guid imageId ? new[] { imageId } : Array.Empty<Guid>())
+            .Concat(_selectedGraphId is Guid graphId ? new[] { graphId } : Array.Empty<Guid>())
+            .Concat(_selectedGraphExpressionId is Guid expressionId ? new[] { expressionId } : Array.Empty<Guid>())
+            .Concat(_selectedGraphAnalysisId is Guid analysisId ? new[] { analysisId } : Array.Empty<Guid>())
             .ToHashSet();
         var current = ObjectList.SelectedItems.Cast<GeometryObjectListEntry>()
             .Select(entry => entry.Id).ToHashSet();
@@ -1146,10 +1170,26 @@ public partial class MainWindow
     {
         if (_suppressObjectList) return;
         ClearGeometrySelection();
+        _selectedGraphId = null;
+        _selectedGraphExpressionId = null;
+        _selectedGraphAnalysisId = null;
         foreach (var entry in ObjectList.SelectedItems.Cast<GeometryObjectListEntry>())
         {
             if (entry.ObjectType == "Text") _selectedTextWidgetId = entry.Id;
             else if (entry.ObjectType == "Image") _selectedImageWidgetId = entry.Id;
+            else if (entry.ObjectType == "Graph") _selectedGraphId = entry.Id;
+            else if (entry.ObjectType == "GraphExpression")
+            {
+                _selectedGraphExpressionId = entry.Id;
+                _selectedGraphId = _document?.Graphs.FirstOrDefault(graph =>
+                    graph.Expressions.Any(expression => expression.Id == entry.Id))?.Id;
+            }
+            else if (entry.ObjectType == "GraphAnalysis")
+            {
+                _selectedGraphAnalysisId = entry.Id;
+                _selectedGraphId = _document?.Graphs.FirstOrDefault(graph =>
+                    graph.Analysis.Any(analysis => analysis.Id == entry.Id))?.Id;
+            }
             else if (entry.IsPoint) _selectedPointIds.Add(entry.Id);
             else _selectedItemIds.Add(entry.Id);
         }
@@ -1164,6 +1204,12 @@ public partial class MainWindow
 
     private void ObjectList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (ObjectList.SelectedItem is GeometryObjectListEntry { ObjectType: "Graph" or "GraphExpression" or "GraphAnalysis" } &&
+            SelectedGraph is { } graph)
+        {
+            OpenGraphEditor(graph);
+            return;
+        }
         if (SelectionCount == 1 && ObjectList.SelectedItem is GeometryObjectListEntry) ShowPropertiesPanel();
     }
 
@@ -1181,6 +1227,26 @@ public partial class MainWindow
             var widget = _document.ImageWidgets.FirstOrDefault(candidate => candidate.Id == entry.Id);
             if (widget is null) return;
             widget.IsVisible = !widget.IsVisible;
+        }
+        else if (entry.ObjectType == "Graph")
+        {
+            var graph = _document.Graphs.FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (graph is null) return;
+            graph.IsVisible = !graph.IsVisible;
+        }
+        else if (entry.ObjectType == "GraphExpression")
+        {
+            var expression = _document.Graphs.SelectMany(graph => graph.Expressions)
+                .FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (expression is null) return;
+            expression.IsVisible = !expression.IsVisible;
+        }
+        else if (entry.ObjectType == "GraphAnalysis")
+        {
+            var analysis = _document.Graphs.SelectMany(graph => graph.Analysis)
+                .FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (analysis is null) return;
+            analysis.IsVisible = !analysis.IsVisible;
         }
         else if (entry.IsPoint)
         {
@@ -1213,6 +1279,17 @@ public partial class MainWindow
             var widget = _document.ImageWidgets.FirstOrDefault(candidate => candidate.Id == entry.Id);
             if (widget is null) return;
             widget.IsLocked = !widget.IsLocked;
+        }
+        else if (entry.ObjectType == "Graph")
+        {
+            var graph = _document.Graphs.FirstOrDefault(candidate => candidate.Id == entry.Id);
+            if (graph is null) return;
+            graph.IsLocked = !graph.IsLocked;
+        }
+        else if (entry.ObjectType is "GraphExpression" or "GraphAnalysis")
+        {
+            _viewModel.StatusText = "Function and analysis objects follow their graph card";
+            return;
         }
         else if (entry.IsPoint)
         {
@@ -2475,6 +2552,93 @@ public partial class MainWindow
         return true;
     }
 
+    private bool TryCreateMidpointOrCenterAt(Point position)
+    {
+        if (_document is null || HitPoint(position) is not null) return false;
+
+        const double edgeTolerance = 7;
+        var edgeCandidates = new List<(double Distance, Guid First, Guid Second)>();
+        foreach (var item in _document.Geometry.Where(item => item.IsVisible))
+        {
+            if (item.Kind == GeometryKind.Segment && item.PointIds.Count == 2)
+            {
+                var points = ItemPoints(item);
+                if (points.Count == 2)
+                {
+                    double distance = SegmentDistance(position, points[0], points[1]);
+                    if (distance <= edgeTolerance)
+                        edgeCandidates.Add((distance, item.PointIds[0], item.PointIds[1]));
+                }
+                continue;
+            }
+
+            if (item.Kind is not (GeometryKind.Polygon or GeometryKind.Triangle) || item.PointIds.Count < 3)
+                continue;
+            var vertices = ItemPoints(item);
+            if (vertices.Count != item.PointIds.Count) continue;
+            for (int index = 0; index < vertices.Count; index++)
+            {
+                int next = (index + 1) % vertices.Count;
+                double distance = SegmentDistance(position, vertices[index], vertices[next]);
+                if (distance <= edgeTolerance)
+                    edgeCandidates.Add((distance, item.PointIds[index], item.PointIds[next]));
+            }
+        }
+
+        var nearestEdge = edgeCandidates.OrderBy(candidate => candidate.Distance).FirstOrDefault();
+        if (nearestEdge.First != Guid.Empty && nearestEdge.Second != Guid.Empty)
+        {
+            int previousCount = _document.Points.Count;
+            var midpoint = new GeometryConstructionService(_document)
+                .AddMidpoint(nearestEdge.First, nearestEdge.Second);
+            _pendingPoints.Clear();
+            _selectedPointId = midpoint.Id;
+            _selectedItemId = null;
+            if (_document.Points.Count != previousCount) RecordChange();
+            RenderNotebook();
+            _viewModel.StatusText = "Segment midpoint created";
+            return true;
+        }
+
+        GeometryItem? circle = _document.Geometry.AsEnumerable().Reverse()
+            .Where(item => item.IsVisible && item.Kind == GeometryKind.Circle && item.PointIds.Count >= 2)
+            .Select(item => (Item: item, Points: ItemPoints(item)))
+            .Where(candidate => candidate.Points.Count >= 2)
+            .Select(candidate => (candidate.Item, Distance: System.Math.Abs(
+                (candidate.Points[1] - candidate.Points[0]).Length -
+                (position - candidate.Points[0]).Length)))
+            .Where(candidate => candidate.Distance <= edgeTolerance)
+            .OrderBy(candidate => candidate.Distance)
+            .Select(candidate => candidate.Item)
+            .FirstOrDefault();
+        if (circle is not null) return CreateCenterFromItem(circle);
+
+        GeometryItem? containingPolygon = _document.Geometry.AsEnumerable().Reverse()
+            .Where(item => item.IsVisible &&
+                item.Kind is GeometryKind.Polygon or GeometryKind.Triangle)
+            .Select(item => (Item: item, Points: ItemPoints(item)))
+            .Where(candidate => candidate.Points.Count >= 3 &&
+                IsInsidePolygon(position, candidate.Points))
+            // Nested polygons behave naturally: the smallest filled region under
+            // the pointer is the intended target.
+            .OrderBy(candidate => PolygonArea(candidate.Points))
+            .Select(candidate => candidate.Item)
+            .FirstOrDefault();
+        return containingPolygon is not null && CreateCenterFromItem(containingPolygon);
+    }
+
+    private static double PolygonArea(IReadOnlyList<Point> points)
+    {
+        double twiceArea = 0;
+        for (int index = 0; index < points.Count; index++)
+        {
+            Point current = points[index];
+            Point next = points[(index + 1) % points.Count];
+            twiceArea += current.X * next.Y - next.X * current.Y;
+        }
+        return System.Math.Abs(twiceArea) / 2;
+    }
+
     private static bool IsIntersectionObject(GeometryItem item) =>
         GeometryIntersectionService.Supports(item);
 
@@ -2935,8 +3099,35 @@ public partial class MainWindow
             EraseGeometryAt(location);
             return;
         }
-        if (_tool is ToolMode.Pen or ToolMode.Highlighter or ToolMode.InkSelect)
+        if (_tool is ToolMode.Pen or ToolMode.Highlighter)
             return;
+        if (_tool == ToolMode.InkSelect)
+        {
+            Board.Focus();
+            var selectedInk = Board.GetSelectedStrokes();
+            if (selectedInk.Count > 0)
+            {
+                Rect selectionBounds = Board.GetSelectionBounds();
+                selectionBounds.Inflate(InkSelectionChromePadding, InkSelectionChromePadding);
+                if (!selectionBounds.Contains(location))
+                {
+                    // Consume the empty-paper click ourselves. WPF normally clears
+                    // the selection after PreviewMouseUp, which leaves its internal
+                    // selection behavior stale until a later input cycle. Clearing
+                    // and rearming here makes the very next drag a fresh lasso.
+                    Board.Select(new System.Windows.Ink.StrokeCollection());
+                    _inkSelectionNeedsRearm = true;
+                    RearmInkSelectionMode();
+                    e.Handled = true;
+                    return;
+                }
+            }
+            if (_inkSelectionNeedsRearm)
+                RearmInkSelectionMode();
+            else if (Board.EditingMode != InkCanvasEditingMode.Select)
+                Board.EditingMode = InkCanvasEditingMode.Select;
+            return;
+        }
         if (_tool == ToolMode.Text)
         {
             CreateTextWidgetAt(location);
@@ -3022,12 +3213,10 @@ public partial class MainWindow
         }
         if (_tool == ToolMode.Midpoint)
         {
-            // Use the same narrow edge-vs-fill hit test as Select: within 5 px of
-            // a side creates its midpoint; the rest of the fill creates the
-            // polygon centroid. A named vertex still wins over both.
-            var hitPoint = HitPoint(location);
-            var figure = hitPoint is null ? HitSelectableItem(location) : null;
-            if (figure is not null && CreateCenterFromItem(figure))
+            // Resolve each finite edge by its actual pointer distance. This avoids
+            // an adjacent triangle side or the filled polygon winning merely due
+            // to draw order. Only a click away from every edge may create a centroid.
+            if (TryCreateMidpointOrCenterAt(location))
             {
                 e.Handled = true;
                 return;
@@ -3155,6 +3344,15 @@ public partial class MainWindow
     private void Board_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (_document is null) return;
+        if (_mouseRightInkErase)
+        {
+            if (e.RightButton == MouseButtonState.Pressed)
+            {
+                EraseInkAndGeometryAt(e.GetPosition(Board));
+                e.Handled = true;
+            }
+            return;
+        }
         if (e.LeftButton == MouseButtonState.Pressed && HandleNotebookElementMouseMove(e))
         {
             e.Handled = true;
@@ -3302,6 +3500,11 @@ public partial class MainWindow
 
     private void Board_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_tool == ToolMode.InkSelect)
+        {
+            ScheduleInkSelectionRearm();
+            return;
+        }
         if (FinishNotebookElementInteraction()) { e.Handled = true; return; }
         if (FinishAdvancedWorkspaceInteraction()) { e.Handled = true; return; }
         if (FinishGraphInteraction()) { e.Handled = true; return; }
@@ -3329,7 +3532,24 @@ public partial class MainWindow
 
     private void Board_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_document is null || _tool != ToolMode.Move) return;
+        if (_document is null) return;
+        if (_tool is ToolMode.Pen or ToolMode.Highlighter)
+        {
+            _mouseRightInkErase = true;
+            Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
+            Board.Cursor = Cursors.Cross;
+            Board.CaptureMouse();
+            EraseInkAndGeometryAt(e.GetPosition(Board));
+            e.Handled = true;
+            return;
+        }
+        if (_tool == ToolMode.InkSelect)
+        {
+            if (TryShowInkSelectionContextMenu(e.GetPosition(Board)))
+                e.Handled = true;
+            return;
+        }
+        if (_tool != ToolMode.Move) return;
         Point location = e.GetPosition(Board);
         if (TryShowNotebookElementContextMenu(location)) { e.Handled = true; return; }
         if (TryShowAdvancedContextMenu(location)) { e.Handled = true; return; }
@@ -3369,6 +3589,16 @@ public partial class MainWindow
 
     private void Board_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_mouseRightInkErase)
+        {
+            _mouseRightInkErase = false;
+            if (Board.IsMouseCaptured) Board.ReleaseMouseCapture();
+            Board.EditingMode = InkCanvasEditingMode.Ink;
+            Board.Cursor = Cursors.Pen;
+            ApplyInkStyle();
+            e.Handled = true;
+            return;
+        }
         if (!_marqueeSelecting) return;
         if (Board.IsMouseCaptured) Board.ReleaseMouseCapture();
         FinishMarqueeSelection(e.GetPosition(Board));
@@ -3433,6 +3663,17 @@ public partial class MainWindow
         if (item is not null) RemoveItem(item.Id);
     }
 
+    private void EraseInkAndGeometryAt(Point location)
+    {
+        var strokes = Board.Strokes.HitTest(location, 12);
+        if (strokes.Count > 0)
+        {
+            Board.Strokes.Remove(strokes);
+            return;
+        }
+        EraseGeometryAt(location);
+    }
+
     private void RemoveItem(Guid id)
     {
         if (_document is null) return;
@@ -3479,6 +3720,15 @@ public partial class MainWindow
 
     private void DeleteSelectedFigure()
     {
+        var selectedInk = Board.GetSelectedStrokes();
+        if (selectedInk.Count > 0)
+        {
+            int inkCount = selectedInk.Count;
+            Board.Strokes.Remove(selectedInk);
+            Board.Select(new System.Windows.Ink.StrokeCollection());
+            _viewModel.StatusText = inkCount == 1 ? "Ink stroke deleted" : $"{inkCount} ink strokes deleted";
+            return;
+        }
         if (_document is null) return;
         if (DeleteSelectedNotebookElement()) return;
         if (_selectedThreeDId is not null && SelectionCount == 0)
@@ -3489,6 +3739,25 @@ public partial class MainWindow
         if (_selectedStatisticsId is not null && SelectionCount == 0)
         {
             DeleteStatistics_Click(this, new RoutedEventArgs());
+            return;
+        }
+        if (_selectedGraphExpressionId is Guid expressionId && _selectedGraphId is Guid parentGraphId &&
+            _document.Graphs.FirstOrDefault(graph => graph.Id == parentGraphId) is { } expressionGraph)
+        {
+            expressionGraph.Expressions.RemoveAll(expression => expression.Id == expressionId);
+            expressionGraph.Analysis.RemoveAll(value => value.FirstExpressionId == expressionId || value.SecondExpressionId == expressionId);
+            _selectedGraphExpressionId = null;
+            RecordChange(); RefreshGraphEditor(); RenderNotebook();
+            _viewModel.StatusText = "Function deleted";
+            return;
+        }
+        if (_selectedGraphAnalysisId is Guid analysisId && _selectedGraphId is Guid analysisGraphId &&
+            _document.Graphs.FirstOrDefault(graph => graph.Id == analysisGraphId) is { } analysisGraph)
+        {
+            analysisGraph.Analysis.RemoveAll(value => value.Id == analysisId);
+            _selectedGraphAnalysisId = null;
+            RecordChange(); RefreshGraphEditor(); RenderNotebook();
+            _viewModel.StatusText = "Analysis object deleted";
             return;
         }
         if (_selectedGraphId is not null && SelectionCount == 0)
@@ -3524,6 +3793,94 @@ public partial class MainWindow
         RecordChange();
         RenderNotebook();
         _viewModel.StatusText = count == 1 ? "Object deleted" : $"{count} objects deleted";
+    }
+
+    private bool TryShowInkSelectionContextMenu(Point location)
+    {
+        var selected = Board.GetSelectedStrokes();
+        if (selected.Count == 0) return false;
+        Rect bounds = Board.GetSelectionBounds();
+        bounds.Inflate(8, 8);
+        if (!bounds.Contains(location)) return false;
+
+        var menu = new ContextMenu
+        {
+            Placement = PlacementMode.MousePoint,
+            PlacementTarget = Board
+        };
+        menu.Items.Add(new MenuItem
+        {
+            Header = selected.Count == 1 ? "1 ink stroke" : $"{selected.Count} ink strokes",
+            IsEnabled = false
+        });
+        menu.Items.Add(new Separator());
+
+        var colour = new MenuItem { Header = "Change ink colour" };
+        string[] colors =
+        [
+            "#111827", "#475569", "#DC2626", "#F97316", "#FACC15", "#16A34A",
+            "#0D9488", "#06B6D4", "#2563EB", "#4F46E5", "#7C3AED", "#DB2777"
+        ];
+        foreach (string hex in colors)
+        {
+            var swatch = new MenuItem
+            {
+                Header = hex,
+                Icon = new Ellipse
+                {
+                    Width = 18, Height = 18, Fill = BrushOf(hex),
+                    Stroke = BrushOf(hex == "#FFFFFF" ? "#CBD5E1" : hex), StrokeThickness = 1
+                }
+            };
+            swatch.Click += (_, _) => UpdateSelectedInk(attributes =>
+                attributes.Color = (Color)ColorConverter.ConvertFromString(hex), "Ink colour updated");
+            colour.Items.Add(swatch);
+        }
+        menu.Items.Add(colour);
+
+        var removeHighlight = MenuAction("Remove highlight", RemoveSelectedHighlights);
+        removeHighlight.IsEnabled = selected.Any(stroke => stroke.DrawingAttributes.IsHighlighter);
+        menu.Items.Add(removeHighlight);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MenuAction("Delete", DeleteSelectedFigure));
+        menu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (_tool != ToolMode.InkSelect) return;
+            Board.EditingMode = InkCanvasEditingMode.Select;
+            Board.Focus();
+        });
+        menu.IsOpen = true;
+        return true;
+    }
+
+    private void UpdateSelectedInk(Action<System.Windows.Ink.DrawingAttributes> update, string status)
+    {
+        var selected = Board.GetSelectedStrokes();
+        if (selected.Count == 0) return;
+        foreach (var stroke in selected)
+        {
+            var attributes = stroke.DrawingAttributes.Clone();
+            update(attributes);
+            stroke.DrawingAttributes = attributes;
+        }
+        Board.Select(selected);
+        Board.InvalidateVisual();
+        RecordChange();
+        _viewModel.StatusText = status;
+    }
+
+    private void RemoveSelectedHighlights()
+    {
+        var selected = Board.GetSelectedStrokes();
+        var highlights = new System.Windows.Ink.StrokeCollection(
+            selected.Where(stroke => stroke.DrawingAttributes.IsHighlighter));
+        if (highlights.Count == 0) return;
+        var remaining = new System.Windows.Ink.StrokeCollection(
+            selected.Where(stroke => !stroke.DrawingAttributes.IsHighlighter));
+        Board.Strokes.Remove(highlights);
+        Board.Select(remaining);
+        _viewModel.StatusText = highlights.Count == 1
+            ? "Highlight removed" : $"{highlights.Count} highlights removed";
     }
 
     private static MenuItem MenuAction(string header, Action action)

@@ -28,6 +28,8 @@ public sealed class NoteDocument
 public sealed class TextWidget
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Text";
+    public TextWidgetKind Kind { get; set; }
     public string Text { get; set; } = "Text";
     public double X { get; set; } = 120;
     public double Y { get; set; } = 140;
@@ -45,12 +47,14 @@ public sealed class TextWidget
 
     public TextWidget Copy() => new()
     {
-        Id = Id, Text = Text, X = X, Y = Y, Width = Width, Height = Height,
+        Id = Id, Name = Name, Kind = Kind, Text = Text, X = X, Y = Y, Width = Width, Height = Height,
         FontSize = FontSize, FontFamily = FontFamily, Color = Color,
         BackgroundColor = BackgroundColor, Opacity = Opacity,
         IsBold = IsBold, IsItalic = IsItalic, IsVisible = IsVisible, IsLocked = IsLocked
     };
 }
+
+public enum TextWidgetKind { Text, ValueTable }
 
 /// <summary>An embedded raster image. Binary data lives in the package asset table.</summary>
 public sealed class ImageWidget
@@ -140,6 +144,7 @@ public enum GraphAnalysisKind { Point, Root, Extremum, Intersection, Integral, D
 public sealed class GraphExpression
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
     public string Expression { get; set; } = "x^2";
     public string Color { get; set; } = "#2563EB";
     public double Thickness { get; set; } = 2.5;
@@ -147,7 +152,7 @@ public sealed class GraphExpression
 
     public GraphExpression Copy() => new()
     {
-        Id = Id, Expression = Expression, Color = Color,
+        Id = Id, Name = Name, Expression = Expression, Color = Color,
         Thickness = Thickness, IsVisible = IsVisible
     };
 }

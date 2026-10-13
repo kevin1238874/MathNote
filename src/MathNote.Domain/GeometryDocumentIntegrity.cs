@@ -109,7 +109,8 @@ public static class GeometryDocumentIntegrity
                 if (!itemIds.Contains(itemId)) issues.Add($"Group {group.Id} references missing geometry {itemId}.");
         }
         foreach (var text in texts)
-            if (text.Id == Guid.Empty || string.IsNullOrWhiteSpace(text.Text) || text.Text.Length > 20_000 ||
+            if (text.Id == Guid.Empty || !Enum.IsDefined(text.Kind) || string.IsNullOrWhiteSpace(text.Name) ||
+                string.IsNullOrWhiteSpace(text.Text) || text.Text.Length > 20_000 ||
                 new[] { text.X, text.Y, text.Width, text.Height, text.FontSize, text.Opacity }.Any(value => !double.IsFinite(value)) ||
                 text.Width < 40 || text.Height < 28 || text.FontSize < 6 || text.Opacity is < 0 or > 1)
                 issues.Add($"Text widget {text.Id} is invalid.");

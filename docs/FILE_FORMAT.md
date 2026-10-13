@@ -68,3 +68,8 @@ collection stores editable text, page coordinates, bounds, typography, colors, o
 visibility and lock state. `imageWidgets` stores bounds and display state plus an `assetKey`
 that resolves to binary image data inside the package, so a note never depends on the original
 file path. Individual assets are limited to 25 MB and the complete asset table to 100 MB.
+
+Graph expressions may additionally store a stable display `name` such as `f_1`. Older expressions
+receive deterministic names when opened. Text widgets now have an optional `name` and `kind`;
+`kind=ValueTable` identifies a persisted graph value table while remaining backward compatible
+with ordinary text widgets.

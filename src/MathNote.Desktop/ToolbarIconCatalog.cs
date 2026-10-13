@@ -100,7 +100,7 @@ internal static class ToolbarIconCatalog
         bitmap.BeginInit();
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
         bitmap.UriSource = new Uri(
-            $"pack://application:,,,/MathNote;component/Assets/ToolIcons/{key}.png",
+            $"pack://application:,,,/MathNote;component/Assets/Icons/Toolbar/{key}.png",
             UriKind.Absolute);
         bitmap.EndInit();
         bitmap.Freeze();

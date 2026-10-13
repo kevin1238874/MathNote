@@ -1,6 +1,6 @@
 param(
-    [string]$SvgPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/MathNote.Desktop/Assets/MathNote.svg'),
-    [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/MathNote.Desktop/Assets')
+    [string]$SvgPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/MathNote.Desktop/Assets/Icons/App/mathnote.svg'),
+    [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/MathNote.Desktop/Assets/Icons/App')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +17,7 @@ $edgeCandidates = @(
 $browser = $edgeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $browser) { throw 'Microsoft Edge or Google Chrome is required to rasterize the SVG.' }
 
-$masterPng = Join-Path $OutputDirectory 'MathNote-icon-1024.png'
+$masterPng = Join-Path $OutputDirectory 'mathnote-1024.png'
 $svgUri = 'file:///' + $svg.Replace('\', '/')
 & $browser --headless --no-sandbox --disable-gpu --hide-scrollbars `
     --default-background-color=00000000 --window-size=1024,1024 `
@@ -45,7 +45,7 @@ try {
             }
             finally { $graphics.Dispose() }
 
-            $pngPath = Join-Path $OutputDirectory "MathNote-icon-$size.png"
+            $pngPath = Join-Path $OutputDirectory "mathnote-$size.png"
             $bitmap.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
             $stream = [System.IO.MemoryStream]::new()
             try {
@@ -59,7 +59,7 @@ try {
 }
 finally { $source.Dispose() }
 
-$icoPath = Join-Path $OutputDirectory 'MathNote.ico'
+$icoPath = Join-Path $OutputDirectory 'mathnote.ico'
 $file = [System.IO.File]::Create($icoPath)
 $writer = [System.IO.BinaryWriter]::new($file)
 try {

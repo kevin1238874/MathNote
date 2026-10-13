@@ -655,7 +655,7 @@ try
     persisted.Graphs.Add(new GraphWidget
     {
         Name = "Graph 1", X = 100, Y = 200, Width = 640, Height = 400,
-        Expressions = [new GraphExpression { Expression = "a*x^2", Color = "#7C3AED" }],
+        Expressions = [new GraphExpression { Name = "f_1", Expression = "a*x^2", Color = "#7C3AED" }],
         Sliders = [new GraphSlider { Name = "a", Value = 2 }]
     });
     persisted.ThreeDWorkspaces.Add(new ThreeDWidget
@@ -666,7 +666,8 @@ try
     persisted.CasCells.Add(new CasCell { Operation = "Factor", Input = "x^2-1", Output = "(x-1)(x+1)" });
     persisted.TextWidgets.Add(new TextWidget
     {
-        Text = "Embedded explanation", X = 90, Y = 120, Width = 310, Height = 90,
+        Name = "Value table 1", Kind = TextWidgetKind.ValueTable,
+        Text = "x | f_1\n0 | 0", X = 90, Y = 120, Width = 310, Height = 90,
         FontSize = 22, IsBold = true
     });
     const string assetKey = "sample.png";
@@ -685,10 +686,13 @@ try
         loaded.Document.Geometry.Count != 1 || loaded.Document.Geometry[0].IsVisible ||
         !loaded.Document.Geometry[0].IsLocked ||
         loaded.Document.Graphs.Count != 1 || loaded.Document.Graphs[0].Expressions.Count != 1 ||
+        loaded.Document.Graphs[0].Expressions[0].Name != "f_1" ||
         loaded.Document.Graphs[0].Sliders[0].Value != 2 ||
         loaded.Document.ThreeDWorkspaces.Count != 1 || loaded.Document.ThreeDWorkspaces[0].Objects.Count != 1 ||
         loaded.Document.StatisticsWorkspaces.Count != 1 || loaded.Document.CasCells.Count != 1 ||
         loaded.Document.TextWidgets.Count != 1 || !loaded.Document.TextWidgets[0].IsBold ||
+        loaded.Document.TextWidgets[0].Kind != TextWidgetKind.ValueTable ||
+        loaded.Document.TextWidgets[0].Name != "Value table 1" ||
         loaded.Document.ImageWidgets.Count != 1 || loaded.Assets is null ||
         !loaded.Assets.TryGetValue(assetKey, out var loadedAsset) || !loadedAsset.SequenceEqual(imageAsset) ||
         !loaded.InkData.SequenceEqual(ink))

@@ -55,6 +55,8 @@ public partial class MainWindow : Window
     private ToolMode _insertGroupTool = ToolMode.Text;
     private Color _penColor = Color.FromRgb(31, 41, 55);
     private double _penWidth = 2.8;
+    private Color _highlighterColor = Color.FromRgb(250, 204, 21);
+    private double _highlighterWidth = 16;
     private bool _restoring;
     private bool _suppressList;
     private bool _suppressObjectList;
@@ -66,6 +68,36 @@ public partial class MainWindow : Window
     private double _lastBoardVerticalOffset;
     private int _revision;
     private Button? _hoverGroupButton;
+    private enum InkResizeHandle
+    {
+        TopLeft,
+        Top,
+        TopRight,
+        Right,
+        BottomRight,
+        Bottom,
+        BottomLeft,
+        Left
+    }
+
+    // WPF's internal InkCanvasSelectionAdorner inflates the selected stroke
+    // bounds by exactly eight device-independent pixels. Keep our replacement
+    // chrome on that same frame so there is only one visual boundary.
+    private const double InkSelectionChromePadding = 8;
+    private readonly List<FrameworkElement> _inkResizeHandles = new();
+    private System.Windows.Shapes.Rectangle? _inkSelectionBorder;
+    private UIElement? _nativeInkSelectionAdorner;
+    private bool _inkHandleResizing;
+    private bool _inkSelectionNeedsRearm;
+    private bool _rearmingInkSelection;
+    private InkResizeHandle _activeInkResizeHandle;
+    private Rect _inkResizeStartBounds;
+    private Point _inkResizeStartPointer;
+    private Point _inkResizeAnchor;
+    private Vector _inkResizeStartVector;
+    private double _inkResizeLastScaleX = 1;
+    private double _inkResizeLastScaleY = 1;
+    private StrokeCollection? _inkResizeStrokes;
 
     private sealed record CanvasSnapshot(
         byte[] Ink,
@@ -78,10 +110,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         App.TraceStartup("InitializeComponent complete");
         DataContext = _viewModel;
-        Board.LayoutTransform = _scale;
+        BoardHost.LayoutTransform = _scale;
         Board.Strokes.StrokesChanged += OnStrokesChanged;
-        Board.SelectionMoved += (_, _) => RecordChange();
-        Board.SelectionResized += (_, _) => RecordChange();
+        Board.SelectionMoved += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
+        Board.SelectionResized += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
+        Board.SelectionResizing += Board_SelectionResizing;
+        Board.SelectionChanged += Board_SelectionChanged;
         _autosave.Tick += async (_, _) =>
         {
             if (_dirty && !_saving) await Safely(SaveCurrentAsync);
@@ -93,7 +127,7 @@ public partial class MainWindow : Window
         };
         _animationTimer.Tick += (_, _) => AdvanceGeometryAnimation();
         _animationTimer.Start();
-        SetTool(ToolMode.Move);
+        ApplyDefaultToolbarWorkspace();
         _autosave.Start();
         App.TraceStartup("MainWindow constructor complete");
     }
@@ -129,6 +163,9 @@ public partial class MainWindow : Window
                 .ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
             foreach (var text in _document.TextWidgets)
             {
+                text.Name = string.IsNullOrWhiteSpace(text.Name)
+                    ? (text.Kind == TextWidgetKind.ValueTable ? "Value table" : "Text")
+                    : text.Name;
                 text.Text = string.IsNullOrWhiteSpace(text.Text) ? "Text" : text.Text;
                 text.FontFamily = string.IsNullOrWhiteSpace(text.FontFamily) ? "Segoe UI" : text.FontFamily;
                 text.Color = string.IsNullOrWhiteSpace(text.Color) ? "#111827" : text.Color;
@@ -154,6 +191,17 @@ public partial class MainWindow : Window
                 graph.Height = System.Math.Clamp(graph.Height <= 0 ? 420 : graph.Height, 240, 900);
                 if (!(graph.XMax > graph.XMin)) { graph.XMin = -10; graph.XMax = 10; }
                 if (!(graph.YMax > graph.YMin)) { graph.YMin = -7; graph.YMax = 7; }
+                for (int index = 0; index < graph.Expressions.Count; index++)
+                {
+                    var expression = graph.Expressions[index];
+                    expression.Name = string.IsNullOrWhiteSpace(expression.Name)
+                        ? NextGraphExpressionName(graph, index)
+                        : expression.Name;
+                    expression.Color = string.IsNullOrWhiteSpace(expression.Color)
+                        ? GraphPalette[index % GraphPalette.Length]
+                        : expression.Color;
+                }
+                EnsureGraphExpressionNames(graph);
             }
             foreach (var widget in _document.ThreeDWorkspaces)
             {
@@ -273,7 +321,7 @@ public partial class MainWindow : Window
             _lastSnapshot = Capture();
             _dirty = migrated || paperMigrated || polygonEdgesMigrated || pointStylesMigrated;
             if (_dirty) _revision++;
-            SetTool(ToolMode.Move);
+            ApplyDefaultToolbarWorkspace();
             BoardScroller.ScrollToVerticalOffset(0);
             _lastBoardVerticalOffset = 0;
             _autoPageAppendArmed = true;
@@ -799,6 +847,7 @@ public partial class MainWindow : Window
             // A main toolbar click activates the first item and also exposes the
             // alternatives, matching the compact GeoGebra-style workflow.
             Button button when ReferenceEquals(button, MoveGroupButton) => ToolMode.Move,
+            Button button when ReferenceEquals(button, InkGroupButton) => ToolMode.Pen,
             Button button when ReferenceEquals(button, PointGroupButton) => ToolMode.Point,
             Button button when ReferenceEquals(button, LineGroupButton) => ToolMode.Line,
             Button button when ReferenceEquals(button, RelationGroupButton) => ToolMode.Perpendicular,
@@ -817,8 +866,7 @@ public partial class MainWindow : Window
 
     private void RememberGroupTool(ToolMode tool)
     {
-        if (tool is ToolMode.Move or ToolMode.Pen or ToolMode.Highlighter or ToolMode.Eraser or
-            ToolMode.InkSelect or ToolMode.Delete) _moveGroupTool = tool;
+        if (tool is ToolMode.Move or ToolMode.Delete) _moveGroupTool = tool;
         else if (tool is ToolMode.Point or ToolMode.PointOnObject or ToolMode.AttachDetach or
                  ToolMode.Midpoint or ToolMode.Intersect)
             _pointGroupTool = tool;
@@ -921,6 +969,9 @@ public partial class MainWindow : Window
         _selectedGraphId = null;
         _tool = tool;
         _stylusEraseButtonDown = false;
+        _mouseRightInkErase = false;
+        if (tool != ToolMode.InkSelect && Board.GetSelectedStrokes().Count > 0)
+            Board.Select(new StrokeCollection());
         ClearGeometrySelection();
         PropertiesPanel.Visibility = Visibility.Collapsed;
         RememberGroupTool(tool);
@@ -933,6 +984,8 @@ public partial class MainWindow : Window
         _marqueeSelecting = false;
         _marqueeVisual = null;
         _isPanning = false;
+        if (tool == ToolMode.InkSelect)
+            Board.EditingMode = InkCanvasEditingMode.None;
         Board.EditingMode = tool switch
         {
             ToolMode.Pen or ToolMode.Highlighter => InkCanvasEditingMode.Ink,
@@ -940,6 +993,7 @@ public partial class MainWindow : Window
             ToolMode.InkSelect => InkCanvasEditingMode.Select,
             _ => InkCanvasEditingMode.None
         };
+        _inkSelectionNeedsRearm = false;
         Board.Cursor = tool is ToolMode.Pen or ToolMode.Highlighter ? Cursors.Pen :
                        tool is ToolMode.Eraser ? Cursors.Cross :
                        tool is ToolMode.Pan ? Cursors.SizeAll : Cursors.Arrow;
@@ -950,6 +1004,8 @@ public partial class MainWindow : Window
             _viewModel.StatusText = tool switch
             {
                 ToolMode.Move => "Move: drag a named point or figure; right-drag empty paper to box-select",
+                ToolMode.Pen => "Pen: left-drag to write; hold right mouse to erase",
+                ToolMode.Highlighter => "Highlighter: left-drag to mark; hold right mouse to erase",
                 ToolMode.Delete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.ViewDelete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.Triangle => "Triangle: click three vertices (existing points snap)",
@@ -989,8 +1045,8 @@ public partial class MainWindow : Window
             ToolMode.Move => ("Select", "Click or drag an object. Ctrl/Shift-click builds a group; right-drag empty paper to box-select; right-click an object for actions."),
             ToolMode.Delete => ("Delete", "Click a point or object to remove it and dependent objects."),
             ToolMode.ViewDelete => ("Delete", "Click a point or object to remove it and dependent objects."),
-            ToolMode.Pen => ("Pen", "Write freely. Flip the pen to its eraser end to erase ink or geometry."),
-            ToolMode.Highlighter => ("Highlighter", "Drag across the page to highlight."),
+            ToolMode.Pen => ("Pen", "Left-drag to write. Hold the right mouse button to erase complete strokes or geometry."),
+            ToolMode.Highlighter => ("Highlighter", "Left-drag to highlight. Hold the right mouse button to erase."),
             ToolMode.Eraser => ("Eraser", "Touch a continuous ink stroke to remove the whole stroke, or drag across geometry to delete objects."),
             ToolMode.InkSelect => ("Select ink", "Drag a selection around handwritten strokes."),
             ToolMode.Point => ("Point", "Select a position to create a point."),
@@ -1066,8 +1122,12 @@ public partial class MainWindow : Window
             button.Foreground = BrushOf(selected ? "#3730A3" : "#111827");
         }
 
-        SetState(MoveGroupButton, _tool is ToolMode.Move or ToolMode.Pen or ToolMode.Highlighter or
-            ToolMode.Eraser or ToolMode.InkSelect or ToolMode.Delete);
+        SetState(MoveGroupButton, _tool is ToolMode.Move or ToolMode.Delete);
+        SetState(NotePenButton, _tool == ToolMode.Pen);
+        SetState(NoteHighlighterButton, _tool == ToolMode.Highlighter);
+        SetState(NoteEraserButton, _tool == ToolMode.Eraser);
+        SetState(NoteInkSelectButton, _tool == ToolMode.InkSelect);
+        SetState(InkGroupButton, _tool is ToolMode.Pen or ToolMode.Highlighter or ToolMode.Eraser or ToolMode.InkSelect);
         SetState(PointGroupButton, _tool is ToolMode.Point or ToolMode.PointOnObject or
             ToolMode.AttachDetach or ToolMode.Midpoint or ToolMode.Intersect);
         SetState(LineGroupButton, _tool is ToolMode.Line or ToolMode.Segment or ToolMode.SegmentLength or
@@ -1084,18 +1144,336 @@ public partial class MainWindow : Window
         SetState(ViewGroupButton, _tool is ToolMode.Pan or ToolMode.ShowHideObject or
             ToolMode.ShowHideLabel or ToolMode.CopyVisualStyle or ToolMode.ViewDelete);
         SetState(InsertGroupButton, _tool == ToolMode.Text);
+        UpdateInkToolVisuals();
     }
 
     private void ApplyInkStyle()
     {
         var attrs = Board.DefaultDrawingAttributes.Clone();
         bool highlighter = _tool == ToolMode.Highlighter;
-        attrs.Color = highlighter ? Colors.Yellow : _penColor;
+        attrs.Color = highlighter ? _highlighterColor : _penColor;
         attrs.IsHighlighter = highlighter;
-        attrs.Width = highlighter ? 16 : _penWidth;
-        attrs.Height = highlighter ? 16 : _penWidth;
+        attrs.Width = highlighter ? _highlighterWidth : _penWidth;
+        attrs.Height = highlighter ? _highlighterWidth : _penWidth;
         attrs.FitToCurve = true;
         Board.DefaultDrawingAttributes = attrs;
+        UpdateInkToolVisuals();
+    }
+
+    private void Board_SelectionChanged(object? sender, EventArgs e)
+    {
+        UpdateInkSelectionHandles();
+        if (_tool != ToolMode.InkSelect) return;
+        int count = Board.GetSelectedStrokes().Count;
+        if (!_rearmingInkSelection)
+            _inkSelectionNeedsRearm = count == 0;
+        _viewModel.StatusText = count == 0
+            ? "Select ink: drag around one or more strokes"
+            : count == 1 ? "1 ink stroke selected" : $"{count} ink strokes selected";
+    }
+
+    private void RearmInkSelectionMode()
+    {
+        if (_tool != ToolMode.InkSelect || !_inkSelectionNeedsRearm) return;
+        _rearmingInkSelection = true;
+        try
+        {
+            // Reassigning Select to itself does not reset WPF's internal
+            // SelectionEditingBehavior. Cycling through None creates a fresh
+            // lasso behavior after an empty-paper click clears the selection.
+            if (Board.IsMouseCaptured) Board.ReleaseMouseCapture();
+            Board.EditingMode = InkCanvasEditingMode.None;
+            Board.EditingMode = InkCanvasEditingMode.Select;
+            Board.Focus();
+            _inkSelectionNeedsRearm = false;
+        }
+        finally { _rearmingInkSelection = false; }
+    }
+
+    private void ScheduleInkSelectionRearm()
+    {
+        if (_tool != ToolMode.InkSelect || !_inkSelectionNeedsRearm) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (_tool == ToolMode.InkSelect && Board.GetSelectedStrokes().Count == 0)
+                RearmInkSelectionMode();
+        });
+    }
+
+    private void Board_SelectionResizing(object? sender, InkCanvasSelectionEditingEventArgs e)
+    {
+        Rect oldBounds = e.OldRectangle;
+        Rect proposed = e.NewRectangle;
+        if (oldBounds.Width < 0.5 || oldBounds.Height < 0.5) return;
+
+        double widthChange = System.Math.Abs(proposed.Width - oldBounds.Width);
+        double heightChange = System.Math.Abs(proposed.Height - oldBounds.Height);
+        // A corner grip changes both dimensions. Side grips deliberately remain
+        // free so the user can stretch one axis, matching familiar ink editors.
+        if (widthChange < 0.25 || heightChange < 0.25) return;
+
+        double scaleX = proposed.Width / oldBounds.Width;
+        double scaleY = proposed.Height / oldBounds.Height;
+        double scale = System.Math.Abs(scaleX - 1) >= System.Math.Abs(scaleY - 1) ? scaleX : scaleY;
+        scale = System.Math.Max(0.05, scale);
+        double width = oldBounds.Width * scale;
+        double height = oldBounds.Height * scale;
+
+        bool leftGrip = System.Math.Abs(proposed.Left - oldBounds.Left) >
+                        System.Math.Abs(proposed.Right - oldBounds.Right);
+        bool topGrip = System.Math.Abs(proposed.Top - oldBounds.Top) >
+                       System.Math.Abs(proposed.Bottom - oldBounds.Bottom);
+        double x = leftGrip ? oldBounds.Right - width : oldBounds.Left;
+        double y = topGrip ? oldBounds.Bottom - height : oldBounds.Top;
+        e.NewRectangle = new Rect(x, y, width, height);
+    }
+
+    private void UpdateInkSelectionHandles()
+    {
+        if (InkSelectionOverlay is null) return;
+        if (_inkHandleResizing)
+        {
+            PositionInkResizeHandles();
+            return;
+        }
+
+        InkSelectionOverlay.Children.Clear();
+        _inkResizeHandles.Clear();
+        _inkSelectionBorder = null;
+        if (_tool != ToolMode.InkSelect || Board.GetSelectedStrokes().Count == 0)
+        {
+            SetNativeInkSelectionChromeHidden(false);
+            return;
+        }
+
+        SetNativeInkSelectionChromeHidden(true);
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        {
+            if (_tool == ToolMode.InkSelect && Board.GetSelectedStrokes().Count > 0)
+                SetNativeInkSelectionChromeHidden(true);
+        });
+
+        _inkSelectionBorder = new System.Windows.Shapes.Rectangle
+        {
+            Fill = Brushes.Transparent,
+            Stroke = Brushes.Black,
+            StrokeThickness = 1,
+            StrokeDashArray = new DoubleCollection { 4.5, 4.5 },
+            StrokeDashOffset = 2.25,
+            IsHitTestVisible = false
+        };
+        Panel.SetZIndex(_inkSelectionBorder, 999);
+        InkSelectionOverlay.Children.Add(_inkSelectionBorder);
+
+        foreach (InkResizeHandle handleKind in Enum.GetValues<InkResizeHandle>())
+        {
+            bool corner = handleKind is InkResizeHandle.TopLeft or InkResizeHandle.TopRight or
+                InkResizeHandle.BottomRight or InkResizeHandle.BottomLeft;
+            FrameworkElement handle = corner
+                ? new System.Windows.Shapes.Ellipse()
+                : new System.Windows.Shapes.Rectangle { RadiusX = 1.5, RadiusY = 1.5 };
+            handle.Width = corner ? 18 : 10;
+            handle.Height = corner ? 18 : 10;
+            if (handle is System.Windows.Shapes.Shape shape)
+            {
+                shape.Fill = Brushes.White;
+                shape.Stroke = BrushOf("#4F46E5");
+                shape.StrokeThickness = corner ? 2.5 : 1.5;
+            }
+            handle.Cursor = handleKind switch
+            {
+                InkResizeHandle.TopLeft or InkResizeHandle.BottomRight => Cursors.SizeNWSE,
+                InkResizeHandle.TopRight or InkResizeHandle.BottomLeft => Cursors.SizeNESW,
+                InkResizeHandle.Top or InkResizeHandle.Bottom => Cursors.SizeNS,
+                _ => Cursors.SizeWE
+            };
+            handle.ToolTip = corner
+                ? "Resize proportionally"
+                : handleKind is InkResizeHandle.Top or InkResizeHandle.Bottom
+                    ? "Resize height"
+                    : "Resize width";
+            handle.Tag = handleKind;
+            handle.PreviewMouseLeftButtonDown += BeginInkResize;
+            handle.PreviewMouseMove += InkResizeHandle_MouseMove;
+            handle.PreviewMouseLeftButtonUp += InkResizeHandle_MouseLeftButtonUp;
+            Panel.SetZIndex(handle, 1000);
+            _inkResizeHandles.Add(handle);
+            InkSelectionOverlay.Children.Add(handle);
+        }
+        PositionInkResizeHandles();
+    }
+
+    private void PositionInkResizeHandles()
+    {
+        if (_inkResizeHandles.Count != 8 || Board.GetSelectedStrokes().Count == 0) return;
+        Rect bounds = Board.GetSelectionBounds();
+        bounds.Inflate(InkSelectionChromePadding, InkSelectionChromePadding);
+        if (_inkSelectionBorder is not null)
+        {
+            Canvas.SetLeft(_inkSelectionBorder, bounds.Left);
+            Canvas.SetTop(_inkSelectionBorder, bounds.Top);
+            _inkSelectionBorder.Width = bounds.Width;
+            _inkSelectionBorder.Height = bounds.Height;
+        }
+        Point[] positions =
+        [
+            bounds.TopLeft,
+            new(bounds.Left + bounds.Width / 2, bounds.Top),
+            bounds.TopRight,
+            new(bounds.Right, bounds.Top + bounds.Height / 2),
+            bounds.BottomRight,
+            new(bounds.Left + bounds.Width / 2, bounds.Bottom),
+            bounds.BottomLeft,
+            new(bounds.Left, bounds.Top + bounds.Height / 2)
+        ];
+        for (int index = 0; index < _inkResizeHandles.Count; index++)
+        {
+            FrameworkElement handle = _inkResizeHandles[index];
+            Canvas.SetLeft(handle, positions[index].X - handle.Width / 2);
+            Canvas.SetTop(handle, positions[index].Y - handle.Height / 2);
+        }
+    }
+
+    private void SetNativeInkSelectionChromeHidden(bool hidden)
+    {
+        _nativeInkSelectionAdorner ??= FindNativeInkSelectionAdorner(Board);
+        if (_nativeInkSelectionAdorner is not null)
+            _nativeInkSelectionAdorner.Opacity = hidden ? 0 : 1;
+    }
+
+    private static UIElement? FindNativeInkSelectionAdorner(DependencyObject root)
+    {
+        int children = VisualTreeHelper.GetChildrenCount(root);
+        for (int index = 0; index < children; index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, index);
+            if (child is UIElement element &&
+                string.Equals(element.GetType().FullName,
+                    "MS.Internal.Controls.InkCanvasSelectionAdorner",
+                    StringComparison.Ordinal))
+                return element;
+            UIElement? nested = FindNativeInkSelectionAdorner(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void BeginInkResize(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement handle || handle.Tag is not InkResizeHandle handleKind) return;
+        var selected = Board.GetSelectedStrokes();
+        if (_tool != ToolMode.InkSelect || selected.Count == 0) return;
+        _activeInkResizeHandle = handleKind;
+        _inkResizeStartBounds = Board.GetSelectionBounds();
+        _inkResizeStartPointer = e.GetPosition(Board);
+        Point draggedPoint = handleKind switch
+        {
+            InkResizeHandle.TopLeft => _inkResizeStartBounds.TopLeft,
+            InkResizeHandle.TopRight => _inkResizeStartBounds.TopRight,
+            InkResizeHandle.BottomRight => _inkResizeStartBounds.BottomRight,
+            InkResizeHandle.BottomLeft => _inkResizeStartBounds.BottomLeft,
+            InkResizeHandle.Top => new(_inkResizeStartBounds.Left + _inkResizeStartBounds.Width / 2, _inkResizeStartBounds.Top),
+            InkResizeHandle.Right => new(_inkResizeStartBounds.Right, _inkResizeStartBounds.Top + _inkResizeStartBounds.Height / 2),
+            InkResizeHandle.Bottom => new(_inkResizeStartBounds.Left + _inkResizeStartBounds.Width / 2, _inkResizeStartBounds.Bottom),
+            _ => new(_inkResizeStartBounds.Left, _inkResizeStartBounds.Top + _inkResizeStartBounds.Height / 2)
+        };
+        _inkResizeAnchor = handleKind switch
+        {
+            InkResizeHandle.TopLeft => _inkResizeStartBounds.BottomRight,
+            InkResizeHandle.TopRight => _inkResizeStartBounds.BottomLeft,
+            InkResizeHandle.BottomRight => _inkResizeStartBounds.TopLeft,
+            InkResizeHandle.BottomLeft => _inkResizeStartBounds.TopRight,
+            InkResizeHandle.Top => new(_inkResizeStartBounds.Left + _inkResizeStartBounds.Width / 2, _inkResizeStartBounds.Bottom),
+            InkResizeHandle.Right => new(_inkResizeStartBounds.Left, _inkResizeStartBounds.Top + _inkResizeStartBounds.Height / 2),
+            InkResizeHandle.Bottom => new(_inkResizeStartBounds.Left + _inkResizeStartBounds.Width / 2, _inkResizeStartBounds.Top),
+            _ => new(_inkResizeStartBounds.Right, _inkResizeStartBounds.Top + _inkResizeStartBounds.Height / 2)
+        };
+        _inkResizeStartVector = draggedPoint - _inkResizeAnchor;
+        _inkResizeLastScaleX = 1;
+        _inkResizeLastScaleY = 1;
+        _inkResizeStrokes = selected;
+        _inkHandleResizing = true;
+        handle.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void InkResizeHandle_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_inkHandleResizing || _inkResizeStrokes is null || e.LeftButton != MouseButtonState.Pressed) return;
+        Vector delta = e.GetPosition(Board) - _inkResizeStartPointer;
+        double scaleX = 1;
+        double scaleY = 1;
+        bool corner = _activeInkResizeHandle is InkResizeHandle.TopLeft or InkResizeHandle.TopRight or
+            InkResizeHandle.BottomRight or InkResizeHandle.BottomLeft;
+        if (corner)
+        {
+            Vector current = _inkResizeStartVector + delta;
+            double denominator = _inkResizeStartVector.LengthSquared;
+            if (denominator < 0.5) return;
+            double factor = System.Math.Max(0.05,
+                Vector.Multiply(current, _inkResizeStartVector) / denominator);
+            scaleX = factor;
+            scaleY = factor;
+        }
+        else if (_activeInkResizeHandle is InkResizeHandle.Left or InkResizeHandle.Right)
+        {
+            double direction = _activeInkResizeHandle == InkResizeHandle.Left ? -1 : 1;
+            scaleX = System.Math.Max(0.05,
+                (_inkResizeStartBounds.Width + direction * delta.X) / _inkResizeStartBounds.Width);
+        }
+        else
+        {
+            double direction = _activeInkResizeHandle == InkResizeHandle.Top ? -1 : 1;
+            scaleY = System.Math.Max(0.05,
+                (_inkResizeStartBounds.Height + direction * delta.Y) / _inkResizeStartBounds.Height);
+        }
+
+        double incrementalX = scaleX / _inkResizeLastScaleX;
+        double incrementalY = scaleY / _inkResizeLastScaleY;
+        if (!double.IsFinite(incrementalX) || !double.IsFinite(incrementalY) ||
+            incrementalX <= 0 || incrementalY <= 0) return;
+
+        var transform = Matrix.Identity;
+        transform.ScaleAt(incrementalX, incrementalY, _inkResizeAnchor.X, _inkResizeAnchor.Y);
+        foreach (Stroke stroke in _inkResizeStrokes)
+            stroke.Transform(transform, true);
+        _inkResizeLastScaleX = scaleX;
+        _inkResizeLastScaleY = scaleY;
+        Board.Select(_inkResizeStrokes);
+        PositionInkResizeHandles();
+        e.Handled = true;
+    }
+
+    private void InkResizeHandle_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_inkHandleResizing) return;
+        if (sender is UIElement element && element.IsMouseCaptured) element.ReleaseMouseCapture();
+        bool changed = System.Math.Abs(_inkResizeLastScaleX - 1) > 0.0001 ||
+                       System.Math.Abs(_inkResizeLastScaleY - 1) > 0.0001;
+        _inkHandleResizing = false;
+        _inkResizeStrokes = null;
+        _inkResizeLastScaleX = 1;
+        _inkResizeLastScaleY = 1;
+        UpdateInkSelectionHandles();
+        if (changed) RecordChange();
+        e.Handled = true;
+    }
+
+    private void UpdateInkToolVisuals()
+    {
+        if (PenColorIndicator is null) return;
+        PenColorIndicator.Background = new SolidColorBrush(_penColor);
+        HighlighterColorIndicator.Background = new SolidColorBrush(_highlighterColor);
+        Color active = _tool == ToolMode.Highlighter ? _highlighterColor : _penColor;
+        InkSettingsColorIndicator.Fill = new SolidColorBrush(active);
+        InkGroupColorIndicator.Background = new SolidColorBrush(active);
+        InkGroupIcon.Content = ToolbarIconCatalog.Create(_tool switch
+        {
+            ToolMode.Highlighter => ToolMode.Highlighter,
+            ToolMode.Eraser => ToolMode.Eraser,
+            ToolMode.InkSelect => ToolMode.InkSelect,
+            _ => ToolMode.Pen
+        }, 27);
     }
 
     private sealed record PageContent(
@@ -1545,51 +1923,51 @@ public partial class MainWindow : Window
         _viewModel.StatusText = $"Paper: {style}";
     }
 
-    private void Color_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string value })
-        {
-            _penColor = (Color)ColorConverter.ConvertFromString(value);
-            SetTool(ToolMode.Pen);
-            ApplyInkStyle();
-            _viewModel.StatusText = $"Pen color: {value}";
-        }
-        else if (sender is MenuItem { Tag: string menuValue })
-        {
-            _penColor = (Color)ColorConverter.ConvertFromString(menuValue);
-            SetTool(ToolMode.Pen);
-            ApplyInkStyle();
-            _viewModel.StatusText = $"Pen color: {menuValue}";
-        }
-    }
-
-    private void PenThickness_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string value } ||
-            !double.TryParse(value, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double width)) return;
-        _penWidth = System.Math.Clamp(width, 1, 12);
-        SetTool(ToolMode.Pen);
-        ApplyInkStyle();
-        _viewModel.StatusText = $"Pen thickness: {_penWidth:0.#} px";
-    }
-
     private void PenSettings_Click(object sender, RoutedEventArgs e)
     {
-        Color selectedColor = _penColor;
-        string[] colors = ["#1F2937", "#2563EB", "#7C3AED", "#059669", "#F59E0B", "#DC2626", "#FFFFFF"];
-        var palette = new UniformGrid { Columns = colors.Length, Margin = new Thickness(0, 8, 0, 16) };
+        string? requested = (sender as FrameworkElement)?.Tag as string;
+        bool highlighter = string.Equals(requested, "Highlighter", StringComparison.OrdinalIgnoreCase) ||
+                           requested is null && _tool == ToolMode.Highlighter;
+        Color selectedColor = highlighter ? _highlighterColor : _penColor;
+        double selectedWidth = highlighter ? _highlighterWidth : _penWidth;
+        Color originalColor = selectedColor;
+        double originalWidth = selectedWidth;
+        void PreviewInkStyle()
+        {
+            if (highlighter)
+            {
+                _highlighterColor = selectedColor;
+                _highlighterWidth = selectedWidth;
+            }
+            else
+            {
+                _penColor = selectedColor;
+                _penWidth = selectedWidth;
+            }
+            if ((_tool == ToolMode.Highlighter) == highlighter && _tool is ToolMode.Pen or ToolMode.Highlighter)
+                ApplyInkStyle();
+            else
+                UpdateInkToolVisuals();
+        }
+        string[] colors =
+        [
+            "#111827", "#475569", "#94A3B8", "#FFFFFF", "#DC2626", "#F97316",
+            "#FACC15", "#84CC16", "#16A34A", "#0D9488", "#06B6D4", "#2563EB",
+            "#4F46E5", "#7C3AED", "#C026D3", "#DB2777", "#FDA4AF", "#FDBA74",
+            "#FEF08A", "#86EFAC", "#67E8F9", "#93C5FD", "#C4B5FD", "#F0ABFC"
+        ];
+        var palette = new UniformGrid { Columns = 6, Margin = new Thickness(0, 10, 0, 18) };
         var swatches = new List<Button>();
         foreach (string hex in colors)
         {
             var swatch = new Button
             {
-                Width = 40, Height = 40, Margin = new Thickness(3), Tag = hex,
+                Width = 44, Height = 44, Margin = new Thickness(4), Tag = hex,
                 Padding = new Thickness(0), BorderThickness = new Thickness(2),
                 BorderBrush = BrushOf(selectedColor == (Color)ColorConverter.ConvertFromString(hex) ? "#4F46E5" : "#E2E8F0"),
                 Content = new System.Windows.Shapes.Ellipse
                 {
-                    Width = 24, Height = 24, Fill = BrushOf(hex),
+                    Width = 26, Height = 26, Fill = BrushOf(hex),
                     Stroke = BrushOf(hex == "#FFFFFF" ? "#CBD5E1" : hex), StrokeThickness = 1
                 }
             };
@@ -1598,21 +1976,27 @@ public partial class MainWindow : Window
                 selectedColor = (Color)ColorConverter.ConvertFromString((string)swatch.Tag);
                 foreach (var item in swatches)
                     item.BorderBrush = BrushOf(ReferenceEquals(item, swatch) ? "#4F46E5" : "#E2E8F0");
+                PreviewInkStyle();
             };
             swatches.Add(swatch); palette.Children.Add(swatch);
         }
         var thickness = new Slider
         {
-            Minimum = 1, Maximum = 12, Value = _penWidth,
+            Minimum = highlighter ? 8 : 1, Maximum = highlighter ? 32 : 12, Value = selectedWidth,
             TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 5, 0, 0)
         };
-        var valueLabel = new TextBlock { Text = $"{_penWidth:0} px", HorizontalAlignment = HorizontalAlignment.Right };
-        thickness.ValueChanged += (_, _) => valueLabel.Text = $"{thickness.Value:0} px";
+        var valueLabel = new TextBlock { Text = $"{selectedWidth:0} px", HorizontalAlignment = HorizontalAlignment.Right };
+        thickness.ValueChanged += (_, _) =>
+        {
+            selectedWidth = thickness.Value;
+            valueLabel.Text = $"{selectedWidth:0} px";
+            PreviewInkStyle();
+        };
         var ok = new Button { Content = "Apply", Width = 88, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
         var cancel = new Button { Content = "Cancel", Width = 88, IsCancel = true };
         var dialog = new Window
         {
-            Owner = this, Title = "Pen settings", Width = 430, Height = 310,
+            Owner = this, Title = highlighter ? "Highlighter settings" : "Pen settings", Width = 430, Height = 465,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = Brushes.White
         };
@@ -1620,17 +2004,35 @@ public partial class MainWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         buttons.Children.Add(cancel); buttons.Children.Add(ok);
         var root = new StackPanel { Margin = new Thickness(22) };
-        root.Children.Add(new TextBlock { Text = "Pen colour", FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        root.Children.Add(new TextBlock { Text = highlighter ? "Highlighter colour" : "Pen colour", FontWeight = FontWeights.SemiBold, FontSize = 14 });
         root.Children.Add(palette);
         var thicknessHeader = new Grid();
         thicknessHeader.Children.Add(new TextBlock { Text = "Thickness", FontWeight = FontWeights.SemiBold, FontSize = 14 });
         thicknessHeader.Children.Add(valueLabel);
         root.Children.Add(thicknessHeader); root.Children.Add(thickness); root.Children.Add(buttons);
         dialog.Content = root;
-        if (dialog.ShowDialog() != true) return;
-        _penColor = selectedColor; _penWidth = thickness.Value;
-        SetTool(ToolMode.Pen); ApplyInkStyle();
-        _viewModel.StatusText = $"Pen updated • {_penWidth:0} px";
+        if (dialog.ShowDialog() != true)
+        {
+            selectedColor = originalColor;
+            selectedWidth = originalWidth;
+            PreviewInkStyle();
+            return;
+        }
+        if (highlighter)
+        {
+            _highlighterColor = selectedColor;
+            _highlighterWidth = thickness.Value;
+            SetTool(ToolMode.Highlighter);
+            _viewModel.StatusText = $"Highlighter updated • {_highlighterWidth:0} px";
+        }
+        else
+        {
+            _penColor = selectedColor;
+            _penWidth = thickness.Value;
+            SetTool(ToolMode.Pen);
+            _viewModel.StatusText = $"Pen updated • {_penWidth:0} px";
+        }
+        ApplyInkStyle();
     }
 
     private void Undo_Click(object sender, RoutedEventArgs e) => Undo();
@@ -1728,6 +2130,7 @@ public partial class MainWindow : Window
         if (e.Key is Key.Delete or Key.Back && Keyboard.FocusedElement is not TextBoxBase)
         {
             DeleteSelectedFigure();
+            e.Handled = true;
             return;
         }
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control) return;

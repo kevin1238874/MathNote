@@ -6,7 +6,7 @@
         Title="MathNote" Width="1180" Height="640"
         MinWidth="980" MinHeight="640" WindowStartupLocation="CenterScreen"
         Background="#F6F7FB" FontFamily="Segoe UI Variable Text, Segoe UI"
-        Icon="/MathNote;component/Assets/MathNote-icon-256.png"
+        Icon="/MathNote;component/Assets/Icons/App/mathnote-256.png"
         WindowStyle="None" ResizeMode="CanResize" UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         Loaded="Window_Loaded" Closing="Window_Closing"
@@ -265,7 +265,7 @@
                             ToolTip="Show or hide notebooks" Click="SidebarToggle_Click" />
                     <Border Width="30" Height="30" CornerRadius="8" Background="Transparent" Margin="7,0,8,0"
                             ClipToBounds="True">
-                        <Image Source="/MathNote;component/Assets/MathNote-icon-32.png" Stretch="Uniform"
+                        <Image Source="/MathNote;component/Assets/Icons/App/mathnote-32.png" Stretch="Uniform"
                                RenderOptions.BitmapScalingMode="HighQuality" />
                     </Border>
                     <TextBlock Text="MathNote" FontSize="18" FontWeight="Bold"
@@ -461,6 +461,7 @@
                                         </Grid.ColumnDefinitions>
                                         <Button Content="{Binding VisibilityGlyph}" Tag="{Binding}"
                                                 Width="25" Height="25" Padding="0" Margin="0"
+                                                Foreground="{Binding Color}"
                                                 Style="{StaticResource RoundedButtonStyle}"
                                                 ToolTip="Show or hide object"
                                                 Click="ObjectVisibility_Click" />
@@ -496,6 +497,20 @@
                         <DropShadowEffect Color="#334155" BlurRadius="12" ShadowDepth="2" Opacity="0.08" />
                     </Border.Effect>
                     <DockPanel LastChildFill="True">
+                        <Button x:Name="ToolbarWorkspaceButton" DockPanel.Dock="Right"
+                                Style="{StaticResource IconButtonStyle}" Width="44" Height="44"
+                                Margin="8,0,2,0" Content="☰" FontSize="23" FontWeight="SemiBold"
+                                ToolTip="Choose toolbar workspace" Click="ToolbarWorkspace_Click">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Note tools" Tag="Note" Click="ToolbarWorkspacePreset_Click" />
+                                    <MenuItem Header="Geometry tools" Tag="Geometry" Click="ToolbarWorkspacePreset_Click" />
+                                    <MenuItem Header="Function tools" Tag="Functions" Click="ToolbarWorkspacePreset_Click" />
+                                    <Separator />
+                                    <MenuItem Header="Customise toolbar…" Tag="Custom" Click="ToolbarWorkspacePreset_Click" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
                         <ScrollViewer x:Name="ToolBarScroller" HorizontalScrollBarVisibility="Auto"
                                       VerticalScrollBarVisibility="Disabled" PanningMode="HorizontalOnly"
                                       PreviewMouseWheel="ToolBarScroller_PreviewMouseWheel">
@@ -506,14 +521,72 @@
                                     <Button.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="Move" Icon="{local:ToolIcon Key=move}" Tag="Move" Click="Tool_Click" />
-                                            <MenuItem Header="Freehand shape" Icon="{local:ToolIcon Key=freehand-shape}" Tag="Pen" Click="Tool_Click" />
+                                            <MenuItem Header="Delete object" Icon="{local:ToolIcon Key=delete}" Tag="Delete" Click="Tool_Click" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
+
+                                <StackPanel x:Name="NoteInkToolsPanel" Orientation="Horizontal" Visibility="Collapsed">
+                                    <Button x:Name="NotePenButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            Width="48" MinWidth="48"
+                                            ToolTip="Pen · hold right mouse button to erase" Tag="Pen" Click="Tool_Click">
+                                        <Grid Width="30" Height="32">
+                                            <ContentControl Content="{local:ToolIcon Key=pen, Size=27}" HorizontalAlignment="Center" VerticalAlignment="Top" />
+                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="#E2E8F0" Padding="1">
+                                                <Border x:Name="PenColorIndicator" Background="#1F2937" CornerRadius="2" />
+                                            </Border>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="NoteHighlighterButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            Width="48" MinWidth="48"
+                                            ToolTip="Highlighter · hold right mouse button to erase" Tag="Highlighter" Click="Tool_Click">
+                                        <Grid Width="30" Height="32">
+                                            <ContentControl Content="{local:ToolIcon Key=highlighter, Size=27}" HorizontalAlignment="Center" VerticalAlignment="Top" />
+                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="#E2E8F0" Padding="1">
+                                                <Border x:Name="HighlighterColorIndicator" Background="#FACC15" CornerRadius="2" />
+                                            </Border>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="NoteEraserButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-eraser, Size=28}"
+                                            ToolTip="Erase complete ink strokes or geometry" Tag="Eraser" Click="Tool_Click" />
+                                    <Button x:Name="NoteInkSelectButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-select, Size=28}"
+                                            ToolTip="Select ink" Tag="InkSelect" Click="Tool_Click" />
+                                    <Button x:Name="NotePenSettingsButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            Width="48" MinWidth="48" ToolTip="Ink colour and thickness" Click="PenSettings_Click">
+                                        <Grid Width="30" Height="30">
+                                            <ContentControl Content="{local:ToolIcon Key=freehand-shape, Size=27}" />
+                                            <Ellipse x:Name="InkSettingsColorIndicator" Width="10" Height="10"
+                                                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                     Fill="#1F2937" Stroke="White" StrokeThickness="2" />
+                                        </Grid>
+                                    </Button>
+                                </StackPanel>
+
+                                <Button x:Name="InkGroupButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                        Width="48" MinWidth="48" ToolTip="Pen and ink tools"
+                                        MouseEnter="ToolGroup_MouseEnter" Click="ToolGroup_Click">
+                                    <Button.Content>
+                                        <Grid Width="30" Height="32">
+                                            <ContentControl x:Name="InkGroupIcon" Content="{local:ToolIcon Key=pen, Size=27}"
+                                                            HorizontalAlignment="Center" VerticalAlignment="Top" />
+                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="#E2E8F0" Padding="1">
+                                                <Border x:Name="InkGroupColorIndicator" Background="#1F2937" CornerRadius="2" />
+                                            </Border>
+                                        </Grid>
+                                    </Button.Content>
+                                    <Button.ContextMenu>
+                                        <ContextMenu>
                                             <MenuItem Header="Pen" Icon="{local:ToolIcon Key=pen}" Tag="Pen" Click="Tool_Click" />
                                             <MenuItem Header="Highlighter" Icon="{local:ToolIcon Key=highlighter}" Tag="Highlighter" Click="Tool_Click" />
                                             <MenuItem Header="Eraser" Icon="{local:ToolIcon Key=ink-eraser}" Tag="Eraser" Click="Tool_Click" />
                                             <MenuItem Header="Select ink" Icon="{local:ToolIcon Key=ink-select}" Tag="InkSelect" Click="Tool_Click" />
-                                            <MenuItem Header="Delete object" Icon="{local:ToolIcon Key=delete}" Tag="Delete" Click="Tool_Click" />
                                             <Separator />
-                                            <MenuItem Header="Pen color and thickness…" Icon="{local:ToolIcon Key=pen}" Click="PenSettings_Click" />
+                                            <MenuItem Header="Pen colour and thickness…" Icon="{local:ToolIcon Key=freehand-shape}"
+                                                      Tag="Pen" Click="PenSettings_Click" />
+                                            <MenuItem Header="Highlighter colour and thickness…" Icon="{local:ToolIcon Key=highlighter}"
+                                                      Tag="Highlighter" Click="PenSettings_Click" />
                                         </ContextMenu>
                                     </Button.ContextMenu>
                                 </Button>
@@ -741,20 +814,25 @@
                                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                   ScrollChanged="BoardScroller_ScrollChanged"
                                   PreviewMouseWheel="BoardScroller_PreviewMouseWheel">
-                        <InkCanvas x:Name="Board" Width="920" Height="1300" Margin="34,28,34,36"
-                                   Background="{StaticResource CanvasChromeBrush}" HorizontalAlignment="Center" VerticalAlignment="Top"
-                                   ForceCursor="True"
-                                   EditingModeInverted="EraseByStroke"
-                                   PreviewMouseLeftButtonDown="Board_PreviewMouseLeftButtonDown"
-                                   PreviewMouseMove="Board_PreviewMouseMove"
-                                   PreviewMouseLeftButtonUp="Board_PreviewMouseLeftButtonUp"
-                                   PreviewMouseRightButtonDown="Board_PreviewMouseRightButtonDown"
-                                   PreviewMouseRightButtonUp="Board_PreviewMouseRightButtonUp"
-                                   PreviewMouseWheel="Board_PreviewMouseWheel"
-                                   PreviewStylusDown="Board_PreviewStylusDown"
-                                   PreviewStylusMove="Board_PreviewStylusMove"
-                                   PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
-                                   PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
+                        <Grid x:Name="BoardHost" Width="920" Height="1300" Margin="34,28,34,36"
+                              HorizontalAlignment="Center" VerticalAlignment="Top">
+                            <InkCanvas x:Name="Board" Width="920" Height="1300"
+                                       Background="{StaticResource CanvasChromeBrush}"
+                                       ForceCursor="True"
+                                       EditingModeInverted="EraseByStroke"
+                                       PreviewMouseLeftButtonDown="Board_PreviewMouseLeftButtonDown"
+                                       PreviewMouseMove="Board_PreviewMouseMove"
+                                       PreviewMouseLeftButtonUp="Board_PreviewMouseLeftButtonUp"
+                                       PreviewMouseRightButtonDown="Board_PreviewMouseRightButtonDown"
+                                       PreviewMouseRightButtonUp="Board_PreviewMouseRightButtonUp"
+                                       PreviewMouseWheel="Board_PreviewMouseWheel"
+                                       PreviewStylusDown="Board_PreviewStylusDown"
+                                       PreviewStylusMove="Board_PreviewStylusMove"
+                                       PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
+                                       PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
+                            <Canvas x:Name="InkSelectionOverlay" Width="920" Height="1300"
+                                    Background="{x:Null}" IsHitTestVisible="True" />
+                        </Grid>
                     </ScrollViewer>
 
                     <Border x:Name="ToolHint" HorizontalAlignment="Left" VerticalAlignment="Bottom"
@@ -898,8 +976,13 @@
                                     <TextBlock Text="Expressions" FontWeight="SemiBold" FontSize="14" />
                                     <Grid Margin="0,8,0,8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBox x:Name="GraphExpressionBox" Text="y = x^2" Height="38"
-                                                 KeyDown="GraphExpressionBox_KeyDown" />
+                                        <StackPanel>
+                                            <TextBox x:Name="GraphExpressionBox" Text="y = x^2" Height="38"
+                                                     KeyDown="GraphExpressionBox_KeyDown"
+                                                     TextChanged="GraphExpressionBox_TextChanged" />
+                                            <TextBlock x:Name="GraphInputPreview" Text="Preview  f: y = x²"
+                                                       Foreground="#64748B" FontSize="11" Margin="4,4,0,0" />
+                                        </StackPanel>
                                         <Button Grid.Column="1" Style="{StaticResource RoundedButtonStyle}" Content="Add"
                                                 Margin="7,0,0,0" Click="AddGraphExpression_Click" />
                                     </Grid>
@@ -914,24 +997,27 @@
                                     </Grid>
                                     <StackPanel x:Name="GraphSliderRows" />
                                     <Separator Margin="0,14" />
-                                    <TextBlock Text="Analysis" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,7" />
-                                    <TextBlock Text="Function A" Foreground="{StaticResource MutedBrush}" FontSize="12" />
-                                    <ComboBox x:Name="GraphAnalysisFirstCombo" Height="36" Margin="0,4,0,8"
+                                    <TextBlock Text="Analysis" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,3" />
+                                    <TextBlock Text="Each tool opens its own options for functions, range and parameters."
+                                               Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"
+                                               Margin="0,0,0,9" />
+                                    <TextBlock Text="Function A" Foreground="{StaticResource MutedBrush}" FontSize="12" Visibility="Collapsed" />
+                                    <ComboBox x:Name="GraphAnalysisFirstCombo" Height="36" Margin="0,4,0,8" Visibility="Collapsed"
                                               VerticalContentAlignment="Center" />
                                     <TextBlock Text="Function B · used by Intersections"
-                                               Foreground="{StaticResource MutedBrush}" FontSize="12" />
-                                    <ComboBox x:Name="GraphAnalysisSecondCombo" Height="36" Margin="0,4,0,8"
+                                               Foreground="{StaticResource MutedBrush}" FontSize="12" Visibility="Collapsed" />
+                                    <ComboBox x:Name="GraphAnalysisSecondCombo" Height="36" Margin="0,4,0,8" Visibility="Collapsed"
                                               VerticalContentAlignment="Center" />
                                     <WrapPanel>
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Roots" Click="GraphRoots_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Extrema" Click="GraphExtrema_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Intersections" Click="GraphIntersections_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Derivative" Click="GraphDerivative_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Integral" Click="GraphIntegral_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Inflections" Click="GraphInflections_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Asymptotes" Click="GraphAsymptotes_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Value table" Click="GraphTable_Click" />
-                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Clear results" Click="ClearGraphAnalysis_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Roots" Click="GraphRoots_Click" Visibility="Collapsed" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Extrema…" Click="GraphExtrema_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Intersections…" Click="GraphIntersections_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Derivative…" Click="GraphDerivative_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Integral…" Click="GraphIntegral_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Inflections" Click="GraphInflections_Click" Visibility="Collapsed" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Asymptotes" Click="GraphAsymptotes_Click" Visibility="Collapsed" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Value table…" Click="GraphTable_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Clear results" Click="ClearGraphAnalysis_Click" Visibility="Collapsed" />
                                     </WrapPanel>
                                     <TextBlock x:Name="GraphAnalysisText" Text="Select an analysis tool."
                                                Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="3,6,3,8" />
