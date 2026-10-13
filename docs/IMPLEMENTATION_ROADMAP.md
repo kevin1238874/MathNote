@@ -15,6 +15,13 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 2. Complete 2D geometry and UI | Complete | GeoGebra-like 2D tool coverage, object view and polished notebook interaction |
 | 3. Graphing workspace | Complete | Embedded graph widgets with safe expressions, axes, pan/zoom and persistence |
 | 4. Advanced mathematics and polish | Complete | Offline CAS, embedded 3D/statistics, advanced graph analysis/export and Windows release checks pass |
+| 5. Notebook authoring | Complete | Editable text/images, page navigation, selective export, clipboard paste and compact ink controls persist correctly |
+| 11. Unified mathematical objects | Backlog | Graph, analysis and geometry objects share a consistent selectable, editable dependency model |
+| 12. Projects and note library | Planned | Projects reliably contain and organize notes, with searchable management, migration, persistence and recovery coverage |
+| 13. Localization | Planned | The complete UI is localizable, Vietnamese is the default and switching languages is reliable and persistent |
+| 14. Functions, CAS and statistics completion | Planned | Function analysis, CAS and statistics workflows create correct, editable notebook objects with full persistence |
+| 15. Personalization | Planned | Users can safely personalize paper, watermark, pointer and decorative presentation without harming readability or export |
+| 16. AI tool orchestration | Future | AI can safely compose verified MathNote commands to create editable mathematical content after the underlying tools are complete |
 
 ## Phase 0 audit
 
@@ -248,3 +255,161 @@ virtualization, PDF annotation and automated GUI/stylus tests.
   model, allowing geometry tools to target plotted functions without conversion.
 - Add a full math-layout renderer and richer LaTeX editor beyond the lightweight LaTeX-friendly
   input normalisation and compiled preview delivered in the current graph editor.
+
+## Phase 12 planned delivery — projects and note library
+
+Phase 12 changes the top-level ownership model from a flat list of notebooks to a project
+library. A project is a persistent container for notes and folders. Each folder belongs to
+exactly one project and can contain multiple notes. A note belongs to exactly one project but
+its folder is optional, so it can live either directly at the project root or inside one folder.
+A note remains the editable, portable document unit and retains its existing pages and
+mathematical objects.
+
+- Add a dedicated project-library screen inspired by modern notebook applications: project
+  navigation on the left, a searchable note grid/list in the main area and compact commands
+  for creating notes, folders and projects.
+- Add stable IDs for projects and folders, plus names, created/modified timestamps and optional
+  descriptions or cover colours. Store `ProjectId` on every note and an optional `FolderId`;
+  enforce that the referenced folder belongs to the same project. Existing installations
+  migrate all current notes safely into the root of a default project without changing notebook
+  IDs, file contents or recent-note history.
+- Support create, open, rename, duplicate and delete for projects. Project deletion must require
+  confirmation and offer an explicit choice to move its notes elsewhere or delete them; it must
+  never silently destroy notes.
+- Support project search by name and folder/note search within the selected project. Search is
+  case-insensitive, updates as the user types, searches both project-root and folder notes, and
+  includes note title and indexed text metadata where available. Search results show each note's
+  project/folder path so identically named notes remain distinguishable.
+- Add note cards with title, modified time, page count and a generated first-page preview.
+  Provide sorting by name, creation time and last modified time, plus grid/list presentation.
+- Add note actions inside a project: create at the project root or in the currently open folder,
+  open, rename, duplicate, move/copy to another folder or project, remove from its folder back to
+  the project root, export editable note, export PDF and delete. Existing note menus and export
+  services must be reused rather than duplicated.
+- Allow notes that do not belong to a user-created project through an `Unfiled`/`All notes`
+  view, so migration, import and recovery always have a safe destination.
+- Support create, open, rename, duplicate, move and delete for folders within a project. A folder
+  contains notes but not nested folders in the first implementation, avoiding ambiguous paths
+  and recursive deletion. Folder deletion must offer an explicit choice to move its notes to the
+  project root, move them to another folder or delete them; it must never silently delete notes.
+- Extend the SQLite index and local persistence layer with project and optional folder membership,
+  foreign-key/integrity validation and transactional updates. Moving a note across projects must
+  clear or replace an incompatible folder reference atomically. Autosave, backup recovery,
+  import/export and concurrent rename/move operations must not leave dangling references.
+- Keep the editor notebook-first: opening a note enters the existing canvas directly, while a
+  clear Back command returns to its project without losing edits or tool state.
+- Add regression coverage for legacy migration, project/folder CRUD, root-level and folder-level
+  notes, rename/search, moving notes between every valid location, folder/project deletion
+  choices, restart persistence and recovery from a missing/corrupt project index.
+
+Phase 12 exit condition: a user can create and rename a project, create folders, keep notes at
+the project root or inside a folder, find and move notes between every valid location, restart
+MathNote and recover the exact same organization without data loss. All project, folder and note
+commands are available through both their contextual menus and the library command bar.
+
+## Phase 13 planned delivery — localization
+
+- Move every user-visible string out of XAML and code-behind into versioned localization
+  resources. Tool names, instructions, validation messages, dialogs, menus, exports and startup
+  errors must all use the same localization service.
+- Make Vietnamese the default language for new installations. Detect and preserve the user's
+  selected language on subsequent launches, with a language picker in Settings and no restart
+  requirement where technically safe.
+- Keep English as the first complete secondary language and provide a documented resource format
+  for adding more languages without changing application code.
+- Localize dates, times, decimal separators, list separators, page ranges, units and mathematical
+  display carefully. Expression parsing must remain deterministic: localized UI must not silently
+  reinterpret a saved formula or corrupt the portable notebook format.
+- Define layout rules for longer translated labels, toolbar flyouts and compact windows; no
+  translated text may be clipped or force important commands outside the visible area.
+- Add automated resource-key completeness checks and representative UI tests in Vietnamese and
+  English, including language switching, persistence, export and error messages.
+
+Phase 13 exit condition: a fresh installation opens in Vietnamese, every supported workflow is
+fully translated, users can switch to English and back without losing state, and notebooks remain
+portable across machines using different display languages.
+
+## Phase 14 planned delivery — functions, CAS and statistics completion
+
+- Revisit every previously deferred or hidden function-analysis command. Complete robust option
+  forms, numerical/symbolic validation and object lifecycles for roots, extrema, intersections,
+  derivatives, integrals, inflection points, asymptotes, tangents, normal lines, domain/range and
+  numerical solving before exposing the command in the production UI.
+- Add a first-class variation table (bảng biến thiên) generated from a selected function and
+  configurable interval. It must represent domain breaks, derivative sign, critical points,
+  extrema, monotonic intervals, limits and asymptotic behaviour, and be inserted into the note as
+  an editable, scalable and exportable object rather than a static screenshot.
+- Complete value tables with selection of one or more functions, start/end range, step size,
+  precision and undefined-value handling. Generated tables remain linked to their source
+  functions and can be refreshed or detached for manual editing.
+- Make function expressions and every calculated result first-class objects in the object list,
+  with visibility, style, rename, delete, dependency, undo/redo and persistence consistent with
+  geometry. This work follows the unified-object foundation from Phase 11.
+- Complete the CAS user experience around simplify, expand, factor, equation/system solving,
+  substitution, exact/numeric evaluation, limits, derivatives, integrals, matrices and vectors.
+  Add structured input forms, readable mathematical layout, copy/insert-to-note actions, timeout
+  handling and explicit unsupported-result messages.
+- Complete statistics workflows for editable datasets, descriptive summaries, frequency tables,
+  histogram, box plot, scatter plot, regression, common distributions, confidence intervals and
+  hypothesis tests. Results and charts must be reusable notebook objects linked to their data.
+- Add mathematical regression tests against known answers, discontinuities, repeated roots,
+  singular matrices, invalid samples and locale changes; include persistence and PDF/image export
+  coverage for generated tables and analysis objects.
+
+Phase 14 exit condition: the retained Functions, CAS and Statistics commands have complete option
+flows, mathematically verified results and editable outputs; previously hidden analysis commands
+are restored only when they meet the same interaction and persistence quality as core geometry.
+
+## Phase 15 planned delivery — personalization
+
+- Add notebook- and project-level visual themes while keeping a readable default and a one-click
+  reset. Personalization is optional and must not change mathematical values or object styles.
+- Allow a background image or watermark on a note, selected pages or the whole notebook, with
+  position, scale, repeat, opacity, tint and lock controls. Clearly choose whether each background
+  appears in PDF/image export and print preview.
+- Store imported personalization assets once inside the notebook/project package with bounded
+  dimensions, validated formats and deduplication instead of copying full image data per page.
+- Add pointer customization with accessible size, contrast and a small set of application-owned
+  cursor themes. Tool-specific cursors and selection feedback must remain recognizable regardless
+  of the chosen theme.
+- Add restrained decorative options such as page borders, header/footer ornaments, stickers and
+  reusable paper templates. Decorations use the normal object/layer model where editing is needed
+  and cannot block writing or selecting mathematical objects by accident.
+- Include personalization in undo/redo, autosave, import/export and compatibility fallback. A
+  notebook opened on an older or unsupported environment must retain its content even if a visual
+  effect cannot be rendered.
+- Add contrast, performance, package-size and export regression tests, especially for large
+  backgrounds and multi-page notebooks.
+
+Phase 15 exit condition: users can personalize a notebook's background, watermark, pointer and
+decorative presentation, save/reopen/export it faithfully and reset to the standard MathNote look
+without modifying their mathematical content.
+
+## Phase 16 future delivery — AI tool orchestration
+
+AI integration begins only after the underlying MathNote tools and their command contracts are
+complete. The AI is an orchestrator of verified application capabilities, not a separate drawing
+engine and not a substitute for unfinished mathematics features.
+
+- Expose supported notebook actions through a typed command/tool layer with validated parameters,
+  deterministic results and capability discovery. Geometry, functions, tables, CAS, statistics,
+  page placement and styling must use the same services as direct UI actions.
+- Translate natural-language requests in Vietnamese and supported languages into an inspectable
+  action plan. For example, “Thêm bảng biến thiên của hàm số y = x^2 + 2” resolves or creates the
+  function, invokes the Phase 14 variation-table tool and inserts the resulting editable object at
+  an appropriate location in the current note.
+- Show a preview for destructive, ambiguous or multi-step requests and require confirmation before
+  applying them. Every applied AI operation is a normal undoable transaction and is recorded with
+  enough provenance to explain what was created or changed.
+- Ground the AI in the current project, note, selection and available tool schemas. It must never
+  invent object IDs, silently replace user content or claim that an unsupported command succeeded.
+- Keep provider integration behind an interface so cloud, on-device or user-configured models can
+  be evaluated later. Clearly disclose network use, requested context and data retention; send no
+  notebook content externally without explicit user consent.
+- Add command-level permission limits, cancellation, timeouts, result validation and audit logs.
+  Automated tests must verify prompt-to-command mapping, malformed model output, unavailable tools,
+  rollback and save/reopen behaviour of AI-created content.
+
+Phase 16 exit condition: a user can request a supported mathematical construction conversationally,
+review the proposed actions and receive the same editable, dependency-aware result they would get
+by operating MathNote's tools manually, with reliable undo, persistence and privacy controls.
