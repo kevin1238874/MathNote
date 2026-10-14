@@ -367,7 +367,8 @@ public partial class MainWindow
         {
             ("Fraction", @"\frac{a}{b}"), ("Square root", @"\sqrt{x}"),
             ("Power", @"x^{n}"), ("Integral", @"\int_{a}^{b} f(x)\,dx"),
-            ("Sum", @"\sum_{i=1}^{n} a_i"), ("Matrix", @"\begin{bmatrix}a&b\\c&d\end{bmatrix}")
+            ("Sum", @"\sum_{i=1}^{n} a_i"),
+            ("Matrix", "\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}")
         })
         {
             var button = new Button { Content = template.Label, Height = 32, Margin = new Thickness(0, 0, 7, 7), Padding = new Thickness(10, 0, 10, 0) };

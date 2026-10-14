@@ -39,7 +39,9 @@ public static partial class EquationLatexCompatibility
     private static string WrapMatrix(string environment, string body) => environment switch
     {
         "matrix" or "smallmatrix" => $@"\matrix{{{body}}}",
-        "pmatrix" => $@"\left(\matrix{{{body}}}\right)",
+        // Use WPF-Math's native parenthesized matrix primitive. Besides being
+        // simpler, it keeps row baselines and delimiters aligned as one atom.
+        "pmatrix" => $@"\pmatrix{{{body}}}",
         "bmatrix" => $@"\left[\matrix{{{body}}}\right]",
         "Bmatrix" => $@"\left\{{\matrix{{{body}}}\right\}}",
         "vmatrix" => $@"\left|\matrix{{{body}}}\right|",

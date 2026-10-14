@@ -1161,6 +1161,8 @@ public partial class MainWindow : Window
         _selectedGraphId = null;
         _tool = tool;
         _stylusEraseButtonDown = false;
+        _stylusEraseButtonUsedWithContact = false;
+        _stylusEraserLatched = false;
         _stylusEraseGesture = false;
         _stylusEraseChanged = false;
         _mouseRightInkErase = false;
@@ -1201,8 +1203,8 @@ public partial class MainWindow : Window
             _viewModel.StatusText = tool switch
             {
                 ToolMode.Move => "Move: drag a named point or figure; right-drag empty paper to box-select",
-                ToolMode.Pen => "Pen: write normally; hold the pen side button or right mouse to erase",
-                ToolMode.Highlighter => "Highlighter: mark normally; hold the pen side button or right mouse to erase",
+                ToolMode.Pen => "Pen: write normally; press the pen button to toggle erase, or hold it while touching for temporary erase",
+                ToolMode.Highlighter => "Highlighter: mark normally; press the pen button to toggle erase, or hold it while touching for temporary erase",
                 ToolMode.RegionEraser => "Region eraser: drag across ink to erase only the touched area",
                 ToolMode.Delete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.ViewDelete => "Delete: click a point or figure (linked geometry is also removed)",
