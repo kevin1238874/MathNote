@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Ink;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -28,12 +29,14 @@ public partial class MainWindow : Window
     private const double PageHeight = 1300;
     private const double PageGap = 24;
     private const int MaximumPages = 80;
+    private const int WmMouseHWheel = 0x020E;
 
     private readonly NoteService _notes = new(new LocalNoteStore());
     private readonly MainViewModel _viewModel = new();
     private readonly DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(20) };
     private readonly DispatcherTimer _groupHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(380) };
     private readonly DispatcherTimer _animationTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer _zoomIdleTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private readonly ScaleTransform _scale = new(1, 1);
     private readonly Stack<CanvasSnapshot> _undo = new();
     private readonly Stack<CanvasSnapshot> _redo = new();
@@ -67,6 +70,9 @@ public partial class MainWindow : Window
     private bool _autoPageAppendArmed = true;
     private double _lastBoardVerticalOffset;
     private int _revision;
+    private double _zoomTarget = 1;
+    private bool _zoomGestureActive;
+    private HwndSource? _windowSource;
     private Button? _hoverGroupButton;
     private enum InkResizeHandle
     {
@@ -110,7 +116,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         App.TraceStartup("InitializeComponent complete");
         DataContext = _viewModel;
-        BoardHost.LayoutTransform = _scale;
+        BoardHost.RenderTransform = _scale;
         Board.Strokes.StrokesChanged += OnStrokesChanged;
         Board.SelectionMoved += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
         Board.SelectionResized += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
@@ -127,9 +133,50 @@ public partial class MainWindow : Window
         };
         _animationTimer.Tick += (_, _) => AdvanceGeometryAnimation();
         _animationTimer.Start();
+        _zoomIdleTimer.Tick += (_, _) =>
+        {
+            _zoomIdleTimer.Stop();
+            _zoomGestureActive = false;
+            RenderOptions.SetBitmapScalingMode(BoardHost, BitmapScalingMode.HighQuality);
+            RefreshPageList(CurrentPageIndex());
+        };
         ApplyDefaultToolbarWorkspace();
         _autosave.Start();
         App.TraceStartup("MainWindow constructor complete");
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+        _windowSource?.AddHook(WindowMessageHook);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _zoomIdleTimer.Stop();
+        _windowSource?.RemoveHook(WindowMessageHook);
+        _windowSource = null;
+        base.OnClosed(e);
+    }
+
+    private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != WmMouseHWheel) return IntPtr.Zero;
+
+        short delta = unchecked((short)(wParam.ToInt64() >> 16));
+        ScrollViewer? target = ToolBarScroller.IsMouseOver && ToolBarScroller.ScrollableWidth > 0
+            ? ToolBarScroller
+            : BoardScroller.IsMouseOver && BoardScroller.ScrollableWidth > 0
+                ? BoardScroller
+                : null;
+        if (target is null) return IntPtr.Zero;
+
+        double next = System.Math.Clamp(target.HorizontalOffset + delta, 0, target.ScrollableWidth);
+        if (System.Math.Abs(next - target.HorizontalOffset) < 0.01) return IntPtr.Zero;
+        target.ScrollToHorizontalOffset(next);
+        handled = true;
+        return IntPtr.Zero;
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e) =>
@@ -2052,8 +2099,10 @@ public partial class MainWindow : Window
         Apply(_redo.Pop());
     }
 
-    private void ZoomIn_Click(object sender, RoutedEventArgs e) => SetZoom(_scale.ScaleX + 0.15);
-    private void ZoomOut_Click(object sender, RoutedEventArgs e) => SetZoom(_scale.ScaleX - 0.15);
+    private void ZoomIn_Click(object sender, RoutedEventArgs e) =>
+        SetZoom((System.Math.Round(_zoomTarget * 100) + 1) / 100);
+    private void ZoomOut_Click(object sender, RoutedEventArgs e) =>
+        SetZoom((System.Math.Round(_zoomTarget * 100) - 1) / 100);
 
     private void FitWidth_Click(object sender, RoutedEventArgs e)
     {
@@ -2072,21 +2121,128 @@ public partial class MainWindow : Window
 
     private void SetZoom(double value)
     {
+        double currentScale = System.Math.Max(0.0001, _scale.ScaleX);
+        var boardAnchor = new Point(
+            System.Math.Clamp((BoardScroller.HorizontalOffset + BoardScroller.ViewportWidth / 2 - BoardHost.Margin.Left) /
+                currentScale, 0, BoardHost.Width),
+            System.Math.Clamp((BoardScroller.VerticalOffset + BoardScroller.ViewportHeight / 2 - BoardHost.Margin.Top) /
+                currentScale, 0, BoardHost.Height));
+        var viewportAnchor = new Point(BoardScroller.ViewportWidth / 2, BoardScroller.ViewportHeight / 2);
+        SetZoom(value, boardAnchor, viewportAnchor);
+    }
+
+    private void SetZoom(double value, Point boardAnchor, Point viewportAnchor)
+    {
         value = System.Math.Clamp(value, 0.25, 2.5);
+        string zoomText = $"{value:P0}";
+        _viewModel.ZoomText = zoomText;
+        if (ZoomPercentBox is not null && !ZoomPercentBox.IsKeyboardFocusWithin)
+            ZoomPercentBox.Text = zoomText;
+        if (System.Math.Abs(value - _zoomTarget) < 0.0001) return;
+
+        _zoomTarget = value;
         _scale.ScaleX = value;
         _scale.ScaleY = value;
-        _viewModel.ZoomText = $"{value:P0}";
+        UpdateBoardScrollExtent(value);
+        BoardScroller.UpdateLayout();
+        BoardScroller.ScrollToHorizontalOffset(
+            BoardHost.Margin.Left + boardAnchor.X * value - viewportAnchor.X);
+        BoardScroller.ScrollToVerticalOffset(
+            BoardHost.Margin.Top + boardAnchor.Y * value - viewportAnchor.Y);
+
+        _zoomGestureActive = true;
+        RenderOptions.SetBitmapScalingMode(BoardHost, BitmapScalingMode.LowQuality);
+        _zoomIdleTimer.Stop();
+        _zoomIdleTimer.Start();
+    }
+
+    private void UpdateBoardScrollExtent(double? requestedScale = null)
+    {
+        if (BoardScrollExtent is null || BoardHost is null) return;
+        const double minimumHorizontalMargin = 34;
+        const double topMargin = 28;
+        const double bottomMargin = 36;
+        double layoutScale = requestedScale ?? _zoomTarget;
+        double scaledWidth = BoardHost.Width * layoutScale;
+        double contentWidth = scaledWidth + minimumHorizontalMargin * 2;
+        double contentHeight = BoardHost.Height * layoutScale + topMargin + bottomMargin;
+        double viewportWidth = BoardScroller.ViewportWidth > 0
+            ? BoardScroller.ViewportWidth
+            : System.Math.Max(0, BoardScroller.ActualWidth);
+        double extentWidth = System.Math.Max(contentWidth, viewportWidth);
+        double leftMargin = System.Math.Max(minimumHorizontalMargin, (extentWidth - scaledWidth) / 2);
+        BoardHost.Margin = new Thickness(leftMargin, topMargin, minimumHorizontalMargin, bottomMargin);
+        BoardScrollExtent.Width = extentWidth;
+        BoardScrollExtent.Height = contentHeight;
+    }
+
+    private void ApplyZoomPercentText()
+    {
+        string input = ZoomPercentBox.Text.Trim().TrimEnd('%').Trim();
+        if (double.TryParse(input, out double percent) && double.IsFinite(percent))
+            SetZoom(percent / 100);
+        ZoomPercentBox.Text = $"{_zoomTarget:P0}";
+    }
+
+    private void ZoomPercentBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
+        ZoomPercentBox.SelectAll();
+
+    private void ZoomPercentBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
+        ApplyZoomPercentText();
+
+    private void ZoomPercentBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyZoomPercentText();
+            Board.Focus();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ZoomPercentBox.Text = $"{_zoomTarget:P0}";
+            Board.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void ZoomPercentBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        double percent = System.Math.Round(_zoomTarget * 100) + (e.Delta > 0 ? 1 : -1);
+        SetZoom(percent / 100);
+        e.Handled = true;
     }
 
     private void BoardScroller_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift &&
+            (Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
+        {
+            double next = System.Math.Clamp(BoardScroller.HorizontalOffset - e.Delta,
+                0, BoardScroller.ScrollableWidth);
+            BoardScroller.ScrollToHorizontalOffset(next);
+            e.Handled = true;
+            return;
+        }
+
+        Point position = e.GetPosition(Board);
+        if (TryZoomSelectedGraph(position, e.Delta))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control) return;
-        SetZoom(_scale.ScaleX + (e.Delta > 0 ? 0.1 : -0.1));
+        Point viewportAnchor = e.GetPosition(BoardScroller);
+        double factor = System.Math.Exp(e.Delta * 0.0008);
+        SetZoom(_zoomTarget * factor, position, viewportAnchor);
         e.Handled = true;
     }
 
     private void BoardScroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (System.Math.Abs(e.ViewportWidthChange) > 0.01) UpdateBoardScrollExtent();
+        if (_zoomGestureActive) return;
         if (_restoring || _document is null || e.ViewportHeight <= 0) return;
         RefreshPageList(CurrentPageIndex());
         double previousOffset = _lastBoardVerticalOffset;

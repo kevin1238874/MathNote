@@ -1407,10 +1407,11 @@ public partial class MainWindow
         var graph = HitGraph(position);
         if (graph is null || _tool != ToolMode.Move) return false;
         GraphResizeHandle handle = graph.IsLocked ? GraphResizeHandle.None : HitGraphResizeHandle(graph, position);
+        bool overSelectedPlot = graph.Id == _selectedGraphId && position.Y >= graph.Y + 38;
         _graphHoverCursor = handle == GraphResizeHandle.None
-            ? (_graphEditMode ? Cursors.SizeAll : Cursors.Hand)
+            ? (overSelectedPlot ? Cursors.SizeAll : Cursors.Hand)
             : CursorFor(handle);
-        if (_graphEditMode && graph.Id == _selectedGraphId && position.Y >= graph.Y + 38)
+        if (overSelectedPlot)
         {
             double x = graph.XMin + (position.X - graph.X) / graph.Width * (graph.XMax - graph.XMin);
             double y = graph.YMax - (position.Y - graph.Y - 38) / System.Math.Max(1, graph.Height - 38) *
@@ -1437,10 +1438,12 @@ public partial class MainWindow
         _graphResizeHandle = graph.IsLocked ? GraphResizeHandle.None : HitGraphResizeHandle(graph, location);
         if (_graphResizeHandle != GraphResizeHandle.None) _graphResizing = true;
         else if (!graph.IsLocked && location.Y <= graph.Y + 40) _graphDragging = true;
-        else if (_graphEditMode) _graphPanning = true;
+        else if (location.Y >= graph.Y + 38) _graphPanning = true;
         if (_graphDragging || _graphResizing || _graphPanning) Board.CaptureMouse();
         RenderNotebook();
-        _viewModel.StatusText = clickCount >= 2 ? "Graph edit mode" : "Graph selected • double-click to edit";
+        _viewModel.StatusText = clickCount >= 2
+            ? "Graph edit mode • drag to pan • wheel or touchpad to zoom"
+            : "Graph selected • drag plot to pan • wheel or touchpad to zoom • double-click to edit";
         return true;
     }
 
@@ -1532,16 +1535,25 @@ public partial class MainWindow
     {
         Point position = e.GetPosition(Board);
         if (TryHandleAdvancedWheel(position, e.Delta)) { e.Handled = true; return; }
-        if (!_graphEditMode || SelectedGraph is not { } graph) return;
-        if (HitGraph(position)?.Id != graph.Id) return;
-        double factor = e.Delta > 0 ? 0.82 : 1.22;
+        if (TryZoomSelectedGraph(position, e.Delta)) e.Handled = true;
+    }
+
+    private bool TryZoomSelectedGraph(Point position, int wheelDelta)
+    {
+        if (wheelDelta == 0 || SelectedGraph is not { } graph) return false;
+        if (HitGraph(position)?.Id != graph.Id || position.Y < graph.Y + 38) return false;
+
+        double factor = System.Math.Clamp(System.Math.Pow(1.0015, -wheelDelta), 0.6, 1.65);
         double tx = System.Math.Clamp((position.X - graph.X) / graph.Width, 0, 1);
         double ty = System.Math.Clamp((position.Y - graph.Y - 38) / System.Math.Max(1, graph.Height - 38), 0, 1);
         double x = graph.XMin + tx * (graph.XMax - graph.XMin);
         double y = graph.YMax - ty * (graph.YMax - graph.YMin);
         graph.XMin = x + (graph.XMin - x) * factor; graph.XMax = x + (graph.XMax - x) * factor;
         graph.YMin = y + (graph.YMin - y) * factor; graph.YMax = y + (graph.YMax - y) * factor;
-        _dirty = true; RenderNotebook(); e.Handled = true;
+        _dirty = true;
+        RefreshGraphEditor();
+        RenderNotebook();
+        return true;
     }
 
     private void ShowGraphContextMenu(GraphWidget graph)

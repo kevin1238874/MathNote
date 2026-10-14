@@ -811,27 +811,30 @@
 
                 <Grid Grid.Row="1" Background="{StaticResource CanvasChromeBrush}">
                     <ScrollViewer x:Name="BoardScroller" Background="{StaticResource CanvasChromeBrush}"
-                                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Visible" VerticalScrollBarVisibility="Auto"
                                   ScrollChanged="BoardScroller_ScrollChanged"
                                   PreviewMouseWheel="BoardScroller_PreviewMouseWheel">
-                        <Grid x:Name="BoardHost" Width="920" Height="1300" Margin="34,28,34,36"
-                              HorizontalAlignment="Center" VerticalAlignment="Top">
-                            <InkCanvas x:Name="Board" Width="920" Height="1300"
-                                       Background="{StaticResource CanvasChromeBrush}"
-                                       ForceCursor="True"
-                                       EditingModeInverted="EraseByStroke"
-                                       PreviewMouseLeftButtonDown="Board_PreviewMouseLeftButtonDown"
-                                       PreviewMouseMove="Board_PreviewMouseMove"
-                                       PreviewMouseLeftButtonUp="Board_PreviewMouseLeftButtonUp"
-                                       PreviewMouseRightButtonDown="Board_PreviewMouseRightButtonDown"
-                                       PreviewMouseRightButtonUp="Board_PreviewMouseRightButtonUp"
-                                       PreviewMouseWheel="Board_PreviewMouseWheel"
-                                       PreviewStylusDown="Board_PreviewStylusDown"
-                                       PreviewStylusMove="Board_PreviewStylusMove"
-                                       PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
-                                       PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
-                            <Canvas x:Name="InkSelectionOverlay" Width="920" Height="1300"
-                                    Background="{x:Null}" IsHitTestVisible="True" />
+                        <Grid x:Name="BoardScrollExtent" HorizontalAlignment="Left" VerticalAlignment="Top">
+                            <Grid x:Name="BoardHost" Width="920" Height="1300" Margin="34,28,34,36"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top"
+                                  RenderTransformOrigin="0,0">
+                                <InkCanvas x:Name="Board" Width="920" Height="1300"
+                                           Background="{StaticResource CanvasChromeBrush}"
+                                           ForceCursor="True"
+                                           EditingModeInverted="EraseByStroke"
+                                           PreviewMouseLeftButtonDown="Board_PreviewMouseLeftButtonDown"
+                                           PreviewMouseMove="Board_PreviewMouseMove"
+                                           PreviewMouseLeftButtonUp="Board_PreviewMouseLeftButtonUp"
+                                           PreviewMouseRightButtonDown="Board_PreviewMouseRightButtonDown"
+                                           PreviewMouseRightButtonUp="Board_PreviewMouseRightButtonUp"
+                                           PreviewMouseWheel="Board_PreviewMouseWheel"
+                                           PreviewStylusDown="Board_PreviewStylusDown"
+                                           PreviewStylusMove="Board_PreviewStylusMove"
+                                           PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
+                                           PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
+                                <Canvas x:Name="InkSelectionOverlay" Width="920" Height="1300"
+                                        Background="{x:Null}" IsHitTestVisible="True" />
+                            </Grid>
                         </Grid>
                     </ScrollViewer>
 
@@ -853,15 +856,22 @@
                             <DropShadowEffect Color="#334155" BlurRadius="15" ShadowDepth="3" Opacity="0.12" />
                         </Border.Effect>
                         <StackPanel>
-                            <Button Style="{StaticResource IconButtonStyle}" Content="＋" ToolTip="Zoom in"
+                            <Button Style="{StaticResource IconButtonStyle}" Content="＋" ToolTip="Zoom in 1%"
                                     Click="ZoomIn_Click" />
                             <Button Style="{StaticResource IconButtonStyle}" Content="▣" ToolTip="Fit page"
                                     Click="FitPage_Click" />
                             <Button Style="{StaticResource IconButtonStyle}" Content="↔" ToolTip="Fit width"
                                     Click="FitWidth_Click" />
-                            <TextBlock Text="{Binding ZoomText}" TextAlignment="Center" FontSize="11"
-                                       FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}" Margin="0,3" />
-                            <Button Style="{StaticResource IconButtonStyle}" Content="−" ToolTip="Zoom out"
+                            <TextBox x:Name="ZoomPercentBox" Text="100%" Width="46" Height="26"
+                                     Margin="0,3" Padding="2,1" TextAlignment="Center"
+                                     VerticalContentAlignment="Center" FontSize="11" FontWeight="SemiBold"
+                                     Foreground="{StaticResource MutedBrush}" Background="#F8FAFC"
+                                     BorderBrush="#DCE3EC" BorderThickness="1" ToolTip="Enter zoom from 25% to 250%"
+                                     GotKeyboardFocus="ZoomPercentBox_GotKeyboardFocus"
+                                     LostKeyboardFocus="ZoomPercentBox_LostKeyboardFocus"
+                                     KeyDown="ZoomPercentBox_KeyDown"
+                                     PreviewMouseWheel="ZoomPercentBox_PreviewMouseWheel" />
+                            <Button Style="{StaticResource IconButtonStyle}" Content="−" ToolTip="Zoom out 1%"
                                     Click="ZoomOut_Click" />
                         </StackPanel>
                     </Border>

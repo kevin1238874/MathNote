@@ -177,6 +177,7 @@ public partial class MainWindow
         BoardHost.Height = Board.Height;
         InkSelectionOverlay.Width = Board.Width;
         InkSelectionOverlay.Height = Board.Height;
+        UpdateBoardScrollExtent();
 
         for (int page = 0; page < _document.PageCount; page++)
         {
