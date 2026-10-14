@@ -13,6 +13,10 @@ public sealed class NoteDocument
     public int PaperStyleVersion { get; set; }
     public PaperStyle PaperStyle { get; set; } = PaperStyle.Plain;
     public bool ShowGrid { get; set; } = false;
+    // Version 1 introduces per-page physical size, style and an optional embedded PDF background.
+    // PageCount is retained for backward compatibility and is kept in sync with Pages.
+    public int PageLayoutVersion { get; set; }
+    public List<NotebookPage> Pages { get; set; } = new();
     public List<GeometryPoint> Points { get; set; } = new();
     public List<GeometryItem> Geometry { get; set; } = new();
     public List<GraphWidget> Graphs { get; set; } = new();
@@ -54,7 +58,51 @@ public sealed class TextWidget
     };
 }
 
-public enum TextWidgetKind { Text, ValueTable }
+public enum TextWidgetKind { Text, ValueTable, Equation }
+
+/// <summary>Physical and visual metadata for one notebook page.</summary>
+public sealed class NotebookPage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public PaperSizeKind SizeKind { get; set; } = PaperSizeKind.A4;
+    // PDF points (1/72 inch). A4 is 595.28 × 841.89 points.
+    public double WidthPoints { get; set; } = 595.28;
+    public double HeightPoints { get; set; } = 841.89;
+    public PaperStyle PaperStyle { get; set; } = PaperStyle.Ruled;
+    public string? BackgroundAssetKey { get; set; }
+    public string? BackgroundSourceName { get; set; }
+    public int? BackgroundSourcePage { get; set; }
+
+    public bool HasPdfBackground => !string.IsNullOrWhiteSpace(BackgroundAssetKey);
+
+    public NotebookPage Copy() => new()
+    {
+        Id = Id,
+        SizeKind = SizeKind,
+        WidthPoints = WidthPoints,
+        HeightPoints = HeightPoints,
+        PaperStyle = PaperStyle,
+        BackgroundAssetKey = BackgroundAssetKey,
+        BackgroundSourceName = BackgroundSourceName,
+        BackgroundSourcePage = BackgroundSourcePage
+    };
+
+    public static NotebookPage Create(PaperSizeKind kind, bool landscape, PaperStyle style,
+        double customWidthPoints = 595.28, double customHeightPoints = 841.89)
+    {
+        (double width, double height) = kind switch
+        {
+            PaperSizeKind.A5 => (419.53, 595.28),
+            PaperSizeKind.Custom => (customWidthPoints, customHeightPoints),
+            _ => (595.28, 841.89)
+        };
+        if (landscape && height > width || !landscape && width > height)
+            (width, height) = (height, width);
+        return new NotebookPage { SizeKind = kind, WidthPoints = width, HeightPoints = height, PaperStyle = style };
+    }
+}
+
+public enum PaperSizeKind { A4, A5, Custom, SourcePdf }
 
 /// <summary>An embedded raster image. Binary data lives in the package asset table.</summary>
 public sealed class ImageWidget

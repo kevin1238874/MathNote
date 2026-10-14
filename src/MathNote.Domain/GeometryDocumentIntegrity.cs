@@ -16,10 +16,28 @@ public static class GeometryDocumentIntegrity
         var groups = document.Groups ?? new List<GeometryGroup>();
         var texts = document.TextWidgets ?? new List<TextWidget>();
         var images = document.ImageWidgets ?? new List<ImageWidget>();
+        var pages = document.Pages ?? new List<NotebookPage>();
         var pointIds = points.Select(point => point.Id).ToHashSet();
         var itemIds = items.Select(item => item.Id).ToHashSet();
 
         if (document.Id == Guid.Empty) issues.Add("The notebook ID is empty.");
+        if (document.PageLayoutVersion > 0 && pages.Count != document.PageCount)
+            issues.Add("The page metadata count does not match PageCount.");
+        foreach (var duplicate in pages.GroupBy(page => page.Id).Where(group => group.Count() > 1))
+            issues.Add($"Duplicate page ID: {duplicate.Key}.");
+        foreach (var page in pages)
+        {
+            double minimumPoints = page.SizeKind == PaperSizeKind.SourcePdf ? 18 : 72;
+            double maximumPoints = page.SizeKind == PaperSizeKind.SourcePdf ? 14400 : 2880;
+            if (page.Id == Guid.Empty || !Enum.IsDefined(page.SizeKind) || !Enum.IsDefined(page.PaperStyle) ||
+                !double.IsFinite(page.WidthPoints) || !double.IsFinite(page.HeightPoints) ||
+                page.WidthPoints < minimumPoints || page.WidthPoints > maximumPoints ||
+                page.HeightPoints < minimumPoints || page.HeightPoints > maximumPoints ||
+                page.HeightPoints / System.Math.Max(page.WidthPoints, 0.001) is < 0.35 or > 3.45)
+                issues.Add($"Notebook page {page.Id} has invalid physical metadata.");
+            if (page.BackgroundSourcePage is < 1)
+                issues.Add($"Notebook page {page.Id} has an invalid PDF source page.");
+        }
         foreach (var duplicate in points.GroupBy(point => point.Id).Where(group => group.Count() > 1))
             issues.Add($"Duplicate point ID: {duplicate.Key}.");
         foreach (var duplicate in items.GroupBy(item => item.Id).Where(group => group.Count() > 1))

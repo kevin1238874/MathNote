@@ -284,6 +284,8 @@
                             <ContextMenu>
                                 <MenuItem Header="New notebook" Icon="{local:ToolIcon Key=new-notebook}" Click="New_Click" />
                                 <MenuItem Header="Import notebook" Icon="{local:ToolIcon Key=import}" Click="Import_Click" />
+                                <MenuItem Header="Import PDF pages…" Icon="{local:ToolIcon Key=export-pdf}" Click="ImportPdf_Click" />
+                                <Separator />
                                 <MenuItem Header="Export editable note" Icon="{local:ToolIcon Key=export-note}" Click="Export_Click" />
                                 <MenuItem Header="Export PDF" Icon="{local:ToolIcon Key=export-pdf}" Click="Pdf_Click" />
                                 <MenuItem Header="Export current page as PNG" Icon="{local:ToolIcon Key=export-page-png}" Click="ExportPagePng_Click" />
@@ -550,6 +552,9 @@
                                     <Button x:Name="NoteEraserButton" Style="{StaticResource ToolGroupButtonStyle}"
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-eraser, Size=28}"
                                             ToolTip="Erase complete ink strokes or geometry" Tag="Eraser" Click="Tool_Click" />
+                                    <Button x:Name="NoteRegionEraserButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-eraser, Size=25}"
+                                            ToolTip="Region eraser · erase only the touched part of ink" Tag="RegionEraser" Click="Tool_Click" />
                                     <Button x:Name="NoteInkSelectButton" Style="{StaticResource ToolGroupButtonStyle}"
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-select, Size=28}"
                                             ToolTip="Select ink" Tag="InkSelect" Click="Tool_Click" />
@@ -581,6 +586,7 @@
                                             <MenuItem Header="Pen" Icon="{local:ToolIcon Key=pen}" Tag="Pen" Click="Tool_Click" />
                                             <MenuItem Header="Highlighter" Icon="{local:ToolIcon Key=highlighter}" Tag="Highlighter" Click="Tool_Click" />
                                             <MenuItem Header="Eraser" Icon="{local:ToolIcon Key=ink-eraser}" Tag="Eraser" Click="Tool_Click" />
+                                            <MenuItem Header="Region eraser" Icon="{local:ToolIcon Key=ink-eraser}" Tag="RegionEraser" Click="Tool_Click" />
                                             <MenuItem Header="Select ink" Icon="{local:ToolIcon Key=ink-select}" Tag="InkSelect" Click="Tool_Click" />
                                             <Separator />
                                             <MenuItem Header="Pen colour and thickness…" Icon="{local:ToolIcon Key=freehand-shape}"
@@ -767,6 +773,7 @@
                                     <Button.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="Text box" Icon="{local:ToolIcon Key=graph-insert}" Tag="Text" Click="Tool_Click" />
+                                            <MenuItem Header="Math equation…" Icon="{local:ToolIcon Key=cas}" Click="InsertEquation_Click" />
                                             <MenuItem Header="Image…" Icon="{local:ToolIcon Key=export-page-png}" Click="InsertImage_Click" />
                                         </ContextMenu>
                                     </Button.ContextMenu>
@@ -789,6 +796,12 @@
                                             <MenuItem Header="Square grid paper" Icon="{local:ToolIcon Key=paper-grid}" Tag="Grid" Click="PaperStyle_Click" />
                                             <MenuItem Header="Dotted paper" Icon="{local:ToolIcon Key=paper-dotted}" Tag="Dotted" Click="PaperStyle_Click" />
                                             <MenuItem Header="Dark dotted paper" Icon="{local:ToolIcon Key=paper-dark}" Tag="Dark" Click="PaperStyle_Click" />
+                                            <Separator />
+                                            <MenuItem Header="Page orientation" Icon="{local:ToolIcon Key=settings}">
+                                                <MenuItem Header="Portrait (vertical)…" Tag="Portrait" Click="PageOrientation_Click" />
+                                                <MenuItem Header="Landscape (horizontal)…" Tag="Landscape" Click="PageOrientation_Click" />
+                                            </MenuItem>
+                                            <MenuItem Header="Page size and layout…" Icon="{local:ToolIcon Key=settings}" Click="PageSetup_Click" />
                                             <Separator />
                                             <MenuItem Header="Insert page below" Icon="{local:ToolIcon Key=page-insert}" Click="AddPageBelow_Click" />
                                             <MenuItem Header="Duplicate current page" Icon="{local:ToolIcon Key=duplicate}" Click="DuplicateCurrentPage_Click" />
@@ -830,6 +843,7 @@
                                            PreviewMouseWheel="Board_PreviewMouseWheel"
                                            PreviewStylusDown="Board_PreviewStylusDown"
                                            PreviewStylusMove="Board_PreviewStylusMove"
+                                           PreviewStylusUp="Board_PreviewStylusUp"
                                            PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
                                            PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
                                 <Canvas x:Name="InkSelectionOverlay" Width="920" Height="1300"

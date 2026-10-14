@@ -1,6 +1,6 @@
 # MathNote implementation roadmap
 
-Updated: 2026-10-13
+Updated: 2026-10-14
 
 This document turns the product brief into verifiable delivery phases. A feature is marked
 `Complete` only when the end-to-end workflow works, persists correctly, and has a regression
@@ -16,6 +16,11 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 3. Graphing workspace | Complete | Embedded graph widgets with safe expressions, axes, pan/zoom and persistence |
 | 4. Advanced mathematics and polish | Complete | Offline CAS, embedded 3D/statistics, advanced graph analysis/export and Windows release checks pass |
 | 5. Notebook authoring | Complete | Editable text/images, page navigation, selective export, clipboard paste and compact ink controls persist correctly |
+| 6. Ink and PDF | Complete | Imported PDFs can be annotated as notebook pages and the complete ink, equation and paper workflow persists and exports faithfully |
+| 7. Graph and advanced mathematics | Planned | Advanced 2D graphing, numerical analysis and solid 3D tools are correct, interactive, persisted and covered by mathematical regression tests |
+| 8. Architecture and performance | Planned | Large notebooks remain responsive after interaction modules, undo, migrations, recomputation and page rendering are made scalable and testable |
+| 9. Professional UI and UX | Planned | The complete app is responsive, accessible, themeable and reliable across mouse, keyboard, touch, stylus, HiDPI and multi-monitor use |
+| 10. QA and distribution | Planned | Automated UI/recovery/performance checks and a signed, checksummed, update-capable Windows release pipeline are production-ready |
 | 11. Unified mathematical objects | Backlog | Graph, analysis and geometry objects share a consistent selectable, editable dependency model |
 | 12. Projects and note library | Planned | Projects reliably contain and organize notes, with searchable management, migration, persistence and recovery coverage |
 | 13. Localization | Planned | The complete UI is localizable, Vietnamese is the default and switching languages is reliable and persistent |
@@ -242,8 +247,195 @@ Delivered in the final Phase 2 increment:
   deletion for selected objects, and a compact pen colour/thickness editor.
 - Corrected toolbar button sizing so generated tool icons retain their complete bounds.
 
-Future work: GPU-accelerated solid 3D rendering, general 3D intersections, notebook-wide
-virtualization, PDF annotation and automated GUI/stylus tests.
+The remaining work is assigned to Phases 6-10 below rather than treated as an unstructured
+backlog.
+
+## Phase 6 delivery — ink and PDF
+
+Phase 6 turns MathNote into a complete paper-and-PDF annotation workspace while preserving the
+editable notebook model. Imported PDF content is a page background, not a flattened replacement
+for MathNote objects; ink, text, equations, geometry and images placed above it remain separately
+selectable and editable.
+
+- Import a PDF as one or more notebook pages, preserving source order, page dimensions,
+  orientation and crop boxes. Let the user import the complete document or a validated page
+  selection, and reject corrupt, unsupported or password-protected files with a useful error.
+- Store imported PDF data or bounded per-page assets inside the `.mathnote` package so the note
+  remains fully offline and portable. Reopening, backup recovery, editable export and duplication
+  must retain the exact page-to-source mapping without depending on the original PDF path.
+- Render PDF pages sharply at the current notebook zoom without blocking input. Use bounded
+  caches and background rendering so large PDFs do not retain an unbounded bitmap for every page.
+- Allow pen, highlighter, eraser, text, image, equation and supported geometry tools directly over
+  PDF pages. Exported PDF and page images must reproduce the background and every annotation at
+  the correct physical position and scale.
+- Add an editable Math Equation Box with keyboard/LaTeX-friendly input, compiled preview,
+  move/resize/lock, colour and size controls, object-list integration and clipboard support.
+  Equation boxes are presentation objects in this phase; symbolic execution remains a CAS
+  operation and unified mathematical dependencies remain Phase 11/14 work.
+- Add opt-in ink shape recognition for a bounded initial set such as straight lines, arrows,
+  circles, rectangles and triangles. Show a preview or replacement affordance, preserve the
+  original stroke until confirmation and make recognition a single undoable transaction.
+- Add rotation for ink selections with one unambiguous rotation handle and stable centre point.
+  Corner handles preserve aspect ratio; side handles resize one axis. Rotation, movement,
+  resizing, recolouring and highlight removal must work after save/reopen.
+- Add a region eraser that removes only the touched portion of a stroke and creates the minimum
+  valid remaining stroke fragments. Keep the existing whole-stroke eraser as a separate mode.
+- Support selection and batch actions across page boundaries without accidentally moving an
+  object to the wrong physical page. Copy, move, delete, colour and undo/redo must preserve each
+  selected object's page ownership.
+- Add A4, A5 and custom paper sizes with portrait/landscape orientation. Clearly distinguish
+  changing the current page, future pages or all compatible pages; resizing must never silently
+  clip existing content and must produce predictable PDF output dimensions.
+- Add regression coverage for PDF page selection and malformed input, annotation alignment,
+  package round-trips, equation objects, recognition undo, region erasing, rotated selections,
+  cross-page actions, custom paper sizes and PDF re-export.
+
+Phase 6 exit condition: a user can import selected pages from a PDF, annotate them with ink and
+editable notebook objects, use the completed selection/eraser/equation workflow, mix A4, A5 and
+custom pages, restart MathNote and export a visually aligned PDF without losing or flattening
+editable annotations.
+
+Delivered:
+
+- Native offline PDF inspection/rendering, validated page-range and quality selection, cancellable
+  progress, source-page mapping, embedded protected backgrounds and friendly encrypted/corrupt-file
+  errors. Smoke coverage exports, reopens and renders a real generated PDF.
+- Per-page physical metadata with legacy migration, variable-height notebook layout, A4/A5/custom
+  portrait/landscape setup, scoped application and mixed-size PDF/PNG export using each page's
+  true media box.
+- Persisted LaTeX equation widgets using WPF-Math, with live validation, templates, colour/size
+  controls, object-list integration and the standard move/resize/lock/delete workflow.
+- Separate whole-stroke and region erasers; proportional corner handles, one-axis side handles and
+  a dedicated rotation handle; recolour, remove-highlight, Delete/Backspace and cross-page batch
+  selection remain undoable and persist through ISF.
+- Conservative, opt-in recognition of selected line, circle, triangle and rectangle ink. The user
+  sees the detected shape and confidence before one atomic replacement with editable geometry.
+- Stable per-stroke page ownership, raised bounded asset limits for PDF notebooks, package
+  validation for background references, and regression coverage for recognition, PDF rendering,
+  page metadata, equation objects and asset round-trips.
+
+## Phase 7 planned delivery — graph and advanced mathematics
+
+Phase 7 expands the mathematical engines and their dedicated workspaces. It delivers reliable
+capabilities first; Phase 11 later unifies their object/dependency lifecycle with geometry, and
+Phase 14 later completes the final function/CAS/statistics authoring experience.
+
+- Add tangent and normal lines at a selected point or x-value, domain/range analysis with
+  interval controls, a draggable trace point and a bounded numerical equation solver with
+  convergence diagnostics instead of silent guesses.
+- Add function transformations for translation, reflection, scaling and composition while
+  retaining an explicit relationship to the source function. Parameters and transformed
+  expressions must persist and update deterministically.
+- Complete data plotting and regression for multiple named series, configurable columns,
+  residuals, fit diagnostics and supported regression families. Invalid or missing cells must be
+  visible rather than coerced silently.
+- Upgrade the 3D workspace from wireframe-only presentation to hardware-accelerated solid
+  rendering with depth testing, lighting, surfaces, transparent-object ordering and a safe
+  software/wireframe fallback when the GPU path is unavailable.
+- Add editable standard polyhedra and general 3D construction/measurement operations, including
+  supported line/plane/surface intersections, angles, distances, areas and volumes. Each command
+  must state unsupported or non-unique cases explicitly.
+- Keep graph and 3D camera navigation independent from notebook zoom, with pointer-centred zoom,
+  predictable pan/orbit gestures and export output matching the visible workspace.
+- Add numerical regression tests for discontinuities, repeated roots, solver non-convergence,
+  transformation dependencies, regression datasets, degenerate 3D constructions and renderer
+  fallback. Heavy computation must be cancellable and must not block notebook input.
+
+Phase 7 exit condition: the advanced graph and 3D commands produce mathematically verified,
+persisted results; trace, solver, transformation, regression and solid-rendering workflows remain
+interactive; unsupported or ambiguous inputs fail safely with actionable feedback.
+
+## Phase 8 planned delivery — architecture and performance
+
+Phase 8 pays down the structural cost of the feature-rich desktop shell before MathNote adds more
+large subsystems.
+
+- Split `MainWindow` and the monolithic interaction partials into focused presentation,
+  tool-state, selection, rendering and command modules with testable boundaries. Domain and
+  application services remain independent from WPF controls and dispatcher state.
+- Introduce an explicit package schema version and a sequential migration pipeline. Migrations
+  must be idempotent, preserve unknown compatible data, retain a recoverable backup and cover
+  every supported historical format in fixtures.
+- Replace whole-document snapshot undo for routine edits with command/delta transactions.
+  Composite actions remain atomic, memory use is bounded and legacy snapshot restoration remains
+  available only where a safe delta has not yet been implemented.
+- Virtualize pages and heavyweight embedded workspaces outside the viewport. Unloaded pages must
+  preserve selection, ink, object state and scroll position while PDF/graph/image resources are
+  released or cached within a measured budget.
+- Add dependency-aware incremental recomputation and invalidation so moving one source updates
+  only affected geometry, functions, measurements and analysis results. Reject dependency cycles
+  before committing a command.
+- Move expensive load, save, PDF render, analysis and preview work off the UI thread with
+  cancellation, progress and stale-result rejection. Autosave must serialize a consistent
+  revision without racing the active edit.
+- Establish repeatable stress fixtures, including at least a 100-page notebook, thousands of
+  mathematical objects, dense ink and a large imported PDF. Record startup, save, page-switch,
+  zoom/pan, undo memory and steady-state memory baselines in CI or a reproducible benchmark run.
+- Add leak and disposal checks for page virtualization, graph/3D views, image/PDF caches, timers,
+  event subscriptions and closed notebooks.
+
+Phase 8 exit condition: the modular editor passes migration and command tests, representative
+large notebooks remain responsive within documented performance budgets, off-screen resources
+are bounded, and save/recovery never observes a partial transaction.
+
+## Phase 9 planned delivery — professional UI and UX
+
+- Add complete light, dark and system-following themes using shared design tokens. Every surface,
+  popup, dialog, graph, paper control, selection indicator and disabled state must remain readable
+  at WCAG-oriented contrast levels; printing/export keeps an explicit paper appearance.
+- Make the notebook/sidebar/properties layout resizable and responsive. Preserve useful minimum
+  sizes, remember user layout, allow collapsing secondary panels and prevent toolbar commands from
+  being clipped at narrow window widths.
+- Provide contextual toolbars for selected ink, text, equations, images, geometry, graph, 3D and
+  statistics objects. Common actions use consistent placement and keyboard shortcuts while
+  advanced properties remain discoverable without modal-dialog overload.
+- Add non-destructive image crop, rotation, aspect-ratio controls and reset-to-original. Embedded
+  source assets remain deduplicated and export reflects the visible crop and transform.
+- Complete keyboard navigation, visible focus, screen-reader names, logical tab order, shortcut
+  discovery, scalable text and high-contrast compatibility. Core authoring and file workflows
+  must not require a pointing device.
+- Verify per-monitor HiDPI behaviour, mixed-DPI window movement, fractional scaling, minimum
+  window sizes and multi-monitor restore so canvases, hit targets and popup positions stay aligned.
+- Refine touch and stylus input with palm rejection, barrel/right-button erasing, pressure where
+  supported, pointer capture recovery and conflict-free pinch, pan and two-finger horizontal
+  scrolling. Mouse and touchpad gestures retain equivalent fallbacks.
+- Run task-based usability and accessibility checks across the library, editor and export flows;
+  convert repeated interaction failures into regression checks where automation is practical.
+
+Phase 9 exit condition: MathNote has a coherent professional theme and responsive layout, all
+core workflows are keyboard-accessible, object editing is contextual, and mouse/touchpad/touch/
+stylus interactions remain aligned across supported DPI and monitor configurations.
+
+## Phase 10 planned delivery — QA and distribution
+
+- Add automated Windows UI tests for startup, project/note navigation available at that point,
+  page operations, ink selection, geometry construction, graph interaction, clipboard, undo/redo,
+  save/reopen and export. Add input-level tests for mouse, touchpad and stylus paths where Windows
+  automation permits, backed by a documented physical-device test matrix.
+- Add fault-injection coverage for interrupted autosave, process termination during writes,
+  corrupt indexes/packages, unavailable assets, disk-full/permission failures and backup recovery.
+  Recovery must preserve the last known-good note and explain what was restored.
+- Turn Phase 8 baselines into release performance gates with documented tolerances. Detect startup,
+  save, memory, render and interaction regressions before publishing rather than relying on manual
+  observation.
+- Sign application binaries and the installer with a trusted Authenticode certificate and a
+  timestamp service. Verify signatures in CI and document that SmartScreen reputation still
+  develops independently of a valid signature.
+- Publish SHA-256 checksums and a software bill of materials beside the installer and portable
+  archive. Release jobs verify artifact names, embedded version metadata, signatures, clean
+  install, upgrade from the previous stable version, uninstall and portable startup.
+- Add a signed update manifest and safe in-app update flow with stable/prerelease channels,
+  explicit user consent, download verification, release notes and rollback or recovery when an
+  update cannot complete. Updating must never delete user notebooks or settings.
+- Make the GitHub Release workflow single-source and repeatable: one version declaration drives
+  app metadata, installer, tag and asset names; duplicate tag/main builds cannot publish
+  conflicting releases; failed publishing is resumable without moving an existing tag.
+- Maintain a release checklist covering licenses, privacy-impact review, supported-Windows
+  matrix, migration compatibility, manual stylus checks and final download/install verification.
+
+Phase 10 exit condition: a release candidate passes automated UI, recovery and performance gates;
+the installer and portable archive are version-consistent, signed and checksummed; upgrade,
+uninstall and update recovery are verified; and GitHub Release creation is reproducible.
 
 ## Phase 11 backlog — unified mathematical objects
 

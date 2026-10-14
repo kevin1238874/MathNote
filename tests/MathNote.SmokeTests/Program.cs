@@ -1,8 +1,15 @@
 using MathNote.Application;
+using System.IO;
 using MathNote.Domain;
 using MathNote.Infrastructure;
+using MathNote.Ink;
 using MathNote.Math;
+using MathNote.Pdf;
 using Microsoft.Data.Sqlite;
+using System.Windows;
+using System.Windows.Ink;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
 
 static void Equal(double expected, double actual)
 {
@@ -105,6 +112,51 @@ try
     throw new Exception("Invalid expression was accepted.");
 }
 catch (FormatException) { }
+
+static Stroke InkStroke(IEnumerable<Point> points) => new(new StylusPointCollection(
+    points.Select(point => new StylusPoint(point.X, point.Y))));
+var lineRecognition = InkShapeRecognizer.Recognize(new StrokeCollection
+{
+    InkStroke(Enumerable.Range(0, 21).Select(index => new Point(index * 10, 30 + index % 2)))
+});
+if (lineRecognition?.Kind != RecognizedInkShapeKind.Line || lineRecognition.Confidence < 0.7)
+    throw new Exception("Ink line recognition failed.");
+var circleRecognition = InkShapeRecognizer.Recognize(new StrokeCollection
+{
+    InkStroke(Enumerable.Range(0, 65).Select(index =>
+    {
+        double angle = 2 * System.Math.PI * index / 64;
+        return new Point(150 + 70 * System.Math.Cos(angle), 160 + 70 * System.Math.Sin(angle));
+    }))
+});
+if (circleRecognition?.Kind != RecognizedInkShapeKind.Circle || circleRecognition.Confidence < 0.6)
+    throw new Exception("Ink circle recognition failed.");
+var triangleRecognition = InkShapeRecognizer.Recognize(new StrokeCollection
+{
+    InkStroke(new[]
+    {
+        new Point(20, 180), new Point(105, 20), new Point(190, 180), new Point(20, 180)
+    })
+});
+if (triangleRecognition?.Kind != RecognizedInkShapeKind.Triangle)
+    throw new Exception("Ink triangle recognition failed.");
+var rectangleRecognition = InkShapeRecognizer.Recognize(new StrokeCollection
+{
+    InkStroke(new[]
+    {
+        new Point(20, 20), new Point(220, 20), new Point(220, 140),
+        new Point(20, 140), new Point(20, 20)
+    })
+});
+if (rectangleRecognition?.Kind != RecognizedInkShapeKind.Rectangle)
+    throw new Exception("Ink rectangle recognition failed.");
+var ownedStroke = InkStroke([new Point(0, 0), new Point(20, 20)]);
+Guid ownershipProperty = Guid.NewGuid();
+ownedStroke.AddPropertyData(ownershipProperty, Guid.NewGuid().ToString("D"));
+StrokeCollection ownedRoundTrip = InkBinarySerializer.Deserialize(
+    InkBinarySerializer.Serialize(new StrokeCollection { ownedStroke }));
+if (ownedRoundTrip.Count != 1 || !ownedRoundTrip[0].ContainsPropertyData(ownershipProperty))
+    throw new Exception("ISF did not preserve custom stroke page ownership metadata.");
 
 var notebook = new NoteDocument { LayoutVersion = 2, PaperStyleVersion = 1, PageCount = 3 };
 var a = new GeometryPoint { Label = "A", X = 10, Y = 20 };
@@ -546,6 +598,30 @@ var resolvedTangent = GeometryEngine.Resolve(advanced, tangentPoint.Id);
 double radiusDx = resolvedTangent.X, radiusDy = resolvedTangent.Y;
 double tangentDx = externalPoint.X - resolvedTangent.X, tangentDy = externalPoint.Y - resolvedTangent.Y;
 Equal(0, radiusDx * tangentDx + radiusDy * tangentDy);
+var pointOnTangentCircle = new GeometryPoint
+{
+    Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.PointOnCircle,
+    Parents = [circleCenter.Id, circleRadius.Id], Parameter1 = System.Math.PI / 2,
+    Color = GeometryConstructionService.ConstrainedPointColor
+};
+advanced.Points.Add(pointOnTangentCircle);
+var onCircleTangentHelper = new GeometryPoint
+{
+    Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.PerpendicularHelper,
+    Parents = [pointOnTangentCircle.Id, circleCenter.Id, pointOnTangentCircle.Id],
+    IsVisible = false, ShowLabel = false,
+    Color = GeometryConstructionService.DependentPointColor
+};
+advanced.Points.Add(onCircleTangentHelper);
+var resolvedCirclePoint = GeometryEngine.Resolve(advanced, pointOnTangentCircle.Id);
+var resolvedOnCircleHelper = GeometryEngine.Resolve(advanced, onCircleTangentHelper.Id);
+double onCircleRadiusX = resolvedCirclePoint.X - circleCenter.X;
+double onCircleRadiusY = resolvedCirclePoint.Y - circleCenter.Y;
+double onCircleTangentX = resolvedOnCircleHelper.X - resolvedCirclePoint.X;
+double onCircleTangentY = resolvedOnCircleHelper.Y - resolvedCirclePoint.Y;
+Equal(0, onCircleRadiusX * onCircleTangentX + onCircleRadiusY * onCircleTangentY);
+if (onCircleTangentX * onCircleTangentX + onCircleTangentY * onCircleTangentY < 0.000001)
+    throw new Exception("The tangent at a point on the circle has no drawable direction.");
 var inversion = advancedConstruction.AddInversion(externalPoint.Id, circleCenter.Id, circleRadius.Id);
 var resolvedInversion = GeometryEngine.Resolve(advanced, inversion.Id);
 Equal(25, System.Math.Sqrt(externalPoint.X * externalPoint.X + externalPoint.Y * externalPoint.Y) *
@@ -638,10 +714,45 @@ if (!temporaryRoot.StartsWith(systemTemp, StringComparison.OrdinalIgnoreCase))
 try
 {
     var store = new LocalNoteStore(temporaryRoot);
+    string generatedPdf = Path.Combine(temporaryRoot, "native-import-test.pdf");
+    var sourceBitmap = new WriteableBitmap(40, 40, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null);
+    PdfPageExporter.ExportPages(
+        [new PdfPageExporter.ExportPage(sourceBitmap, 419.53, 595.28)], generatedPdf);
+    PdfSourceInfo pdfInfo = await PdfImportService.InspectAsync(generatedPdf);
+    if (pdfInfo.PageCount != 1 || System.Math.Abs(pdfInfo.Pages[0].WidthPoints - 419.53) > 1)
+        throw new Exception("Native PDF inspection did not preserve physical page size.");
+    IReadOnlyList<RenderedPdfPage> renderedPdf = await PdfImportService.RenderAsync(generatedPdf, [0], 800);
+    if (renderedPdf.Count != 1 || renderedPdf[0].PngData.Length < 100 ||
+        !renderedPdf[0].PngData.Take(8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+        throw new Exception("Native PDF rendering did not produce a PNG page.");
+    var missingBackground = new NoteDocument
+    {
+        Title = "Missing background", PageCount = 1, PageLayoutVersion = 1,
+        Pages = [new NotebookPage { BackgroundAssetKey = "missing.pdf-page.png", SizeKind = PaperSizeKind.SourcePdf }]
+    };
+    try
+    {
+        await store.SaveAsync(new NotePackage(missingBackground, Array.Empty<byte>(),
+            new Dictionary<string, byte[]>()));
+        throw new Exception("A missing PDF background asset was accepted.");
+    }
+    catch (InvalidDataException exception) when (exception.Message.Contains("missing PDF background", StringComparison.OrdinalIgnoreCase)) { }
     var persisted = new NoteDocument
     {
         Title = "  Persistence test  ", LayoutVersion = 2, PaperStyleVersion = 3,
-        PaperStyle = PaperStyle.Dotted, PageCount = 4
+        PaperStyle = PaperStyle.Dotted, PageCount = 4, PageLayoutVersion = 1,
+        Pages =
+        [
+            NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Dotted),
+            NotebookPage.Create(PaperSizeKind.A5, false, PaperStyle.Ruled),
+            NotebookPage.Create(PaperSizeKind.Custom, true, PaperStyle.Grid, 720, 432),
+            new NotebookPage
+            {
+                SizeKind = PaperSizeKind.SourcePdf, WidthPoints = 612, HeightPoints = 792,
+                PaperStyle = PaperStyle.Plain, BackgroundAssetKey = "pdf-page.png",
+                BackgroundSourceName = "source.pdf", BackgroundSourcePage = 3
+            }
+        ]
     };
     var persistedA = new GeometryPoint { Label = "A", X = 12, Y = 34, IsLocked = true };
     var persistedB = new GeometryPoint { Label = "B", X = 56, Y = 78 };
@@ -670,15 +781,21 @@ try
         Text = "x | f_1\n0 | 0", X = 90, Y = 120, Width = 310, Height = 90,
         FontSize = 22, IsBold = true
     });
+    persisted.TextWidgets.Add(new TextWidget
+    {
+        Name = "Equation", Kind = TextWidgetKind.Equation,
+        Text = @"\frac{x^2+1}{2}", X = 120, Y = 420, Width = 320, Height = 100
+    });
     const string assetKey = "sample.png";
     byte[] imageAsset = [137, 80, 78, 71, 13, 10, 26, 10];
+    byte[] pdfPageAsset = [137, 80, 78, 71, 1, 2, 3, 4];
     persisted.ImageWidgets.Add(new ImageWidget
     {
         Name = "Diagram", AssetKey = assetKey, X = 100, Y = 260, Width = 320, Height = 200
     });
     byte[] ink = [1, 2, 3, 4, 5];
     await store.SaveAsync(new NotePackage(persisted, ink,
-        new Dictionary<string, byte[]> { [assetKey] = imageAsset }));
+        new Dictionary<string, byte[]> { [assetKey] = imageAsset, ["pdf-page.png"] = pdfPageAsset }));
     NotePackage? loaded = await store.LoadAsync(persisted.Id);
     if (loaded is null || loaded.Document.Title != "Persistence test" ||
         loaded.Document.PageCount != 4 || loaded.Document.PaperStyle != PaperStyle.Dotted ||
@@ -690,9 +807,13 @@ try
         loaded.Document.Graphs[0].Sliders[0].Value != 2 ||
         loaded.Document.ThreeDWorkspaces.Count != 1 || loaded.Document.ThreeDWorkspaces[0].Objects.Count != 1 ||
         loaded.Document.StatisticsWorkspaces.Count != 1 || loaded.Document.CasCells.Count != 1 ||
-        loaded.Document.TextWidgets.Count != 1 || !loaded.Document.TextWidgets[0].IsBold ||
+        loaded.Document.PageLayoutVersion != 1 || loaded.Document.Pages.Count != 4 ||
+        loaded.Document.Pages[1].SizeKind != PaperSizeKind.A5 ||
+        loaded.Document.Pages[3].BackgroundSourcePage != 3 ||
+        loaded.Document.TextWidgets.Count != 2 || !loaded.Document.TextWidgets[0].IsBold ||
         loaded.Document.TextWidgets[0].Kind != TextWidgetKind.ValueTable ||
         loaded.Document.TextWidgets[0].Name != "Value table 1" ||
+        loaded.Document.TextWidgets[1].Kind != TextWidgetKind.Equation ||
         loaded.Document.ImageWidgets.Count != 1 || loaded.Assets is null ||
         !loaded.Assets.TryGetValue(assetKey, out var loadedAsset) || !loadedAsset.SequenceEqual(imageAsset) ||
         !loaded.InkData.SequenceEqual(ink))

@@ -1,20 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MathNote</AssemblyName>
-    <Version>0.6.1</Version>
-    <AssemblyVersion>0.6.1.0</AssemblyVersion>
-    <FileVersion>0.6.1.0</FileVersion>
+    <Version>0.7.0</Version>
+    <AssemblyVersion>0.7.0.0</AssemblyVersion>
+    <FileVersion>0.7.0.0</FileVersion>
     <Product>MathNote Dynamic Mathematics Notebook</Product>
     <Authors>MathNote contributors</Authors>
     <Description>Offline ink, dynamic geometry, graphing, CAS, 3D, and statistics notebook for Windows.</Description>
     <ApplicationIcon>Assets\Icons\App\mathnote.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="WpfMath" Version="2.1.0" />
     <ProjectReference Include="../MathNote.Domain/MathNote.Domain.csproj" />
     <ProjectReference Include="../MathNote.Application/MathNote.Application.csproj" />
     <ProjectReference Include="../MathNote.Ink/MathNote.Ink.csproj" />

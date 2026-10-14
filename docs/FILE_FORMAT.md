@@ -1,4 +1,4 @@
-# MathNote .mathnote file format (layout v2)
+# MathNote .mathnote file format (layout v2, page layout v1)
 
 A notebook is a ZIP file with:
 
@@ -8,7 +8,14 @@ notebook.mathnote
   └── ink.isf
 ```
 
-`ink.isf` is the native Windows Ink binary stream in continuous page-spanning coordinates. All physical notebook pages use the same coordinate system.
+`ink.isf` is the native Windows Ink binary stream in continuous page-spanning coordinates. All physical notebook pages use the same coordinate system. New strokes also carry a stable page-ID property inside ISF so batch actions and page operations preserve ownership; older strokes are assigned an owner when opened.
+
+Current packages may also contain `assets/<asset-key>` entries. `pageLayoutVersion=1` makes the
+`pages` array authoritative; it contains exactly `pageCount` stable page records. Dimensions are
+PDF points (1/72 inch), and `sizeKind` identifies A4, A5, custom or source-PDF pages. An imported
+PDF page stores `backgroundAssetKey`, the source file's display name and its one-based source page
+number. The rendered background lives inside `assets/`, so reopening never depends on the original
+PDF path and annotations remain separate editable objects.
 
 Example `manifest.json`:
 
@@ -67,9 +74,10 @@ The ZIP can additionally contain `assets/<asset-key>` entries. The manifest's `t
 collection stores editable text, page coordinates, bounds, typography, colors, opacity,
 visibility and lock state. `imageWidgets` stores bounds and display state plus an `assetKey`
 that resolves to binary image data inside the package, so a note never depends on the original
-file path. Individual assets are limited to 25 MB and the complete asset table to 100 MB.
+file path. Individual assets are limited to 50 MB and the complete asset table to 500 MB.
 
 Graph expressions may additionally store a stable display `name` such as `f_1`. Older expressions
 receive deterministic names when opened. Text widgets now have an optional `name` and `kind`;
-`kind=ValueTable` identifies a persisted graph value table while remaining backward compatible
-with ordinary text widgets.
+`kind=ValueTable` identifies a persisted graph value table. `kind=Equation` stores editable LaTeX,
+display size and colour; WPF-Math compiles it only at presentation time. Both remain backward
+compatible with ordinary text widgets.

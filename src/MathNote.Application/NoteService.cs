@@ -21,7 +21,9 @@ public sealed class NoteService(INoteStore store)
             LayoutVersion = 2,
             PaperStyleVersion = 2,
             PaperStyle = PaperStyle.Ruled,
-            ShowGrid = true
+            ShowGrid = true,
+            PageLayoutVersion = 1,
+            Pages = new List<NotebookPage> { NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Ruled) }
         };
         var package = new NotePackage(document, []);
         await store.SaveAsync(package, ct);

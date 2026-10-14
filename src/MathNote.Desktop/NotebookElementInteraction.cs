@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using MathNote.Domain;
 using Microsoft.Win32;
+using WpfMath.Controls;
 
 namespace MathNote.Desktop;
 
@@ -54,29 +55,60 @@ public partial class MainWindow
             {
                 Width = widget.Width, Height = widget.Height,
                 Padding = widget.Kind == TextWidgetKind.ValueTable
-                    ? new Thickness(12, 10, 12, 10) : new Thickness(8, 5, 8, 5),
+                    ? new Thickness(12, 10, 12, 10)
+                    : widget.Kind == TextWidgetKind.Equation ? new Thickness(14, 10, 14, 10)
+                    : new Thickness(8, 5, 8, 5),
                 Background = BrushOf(widget.BackgroundColor, widget.Opacity),
                 BorderBrush = _selectedTextWidgetId == widget.Id
                     ? BrushOf("#4F46E5")
-                    : widget.Kind == TextWidgetKind.ValueTable ? BrushOf("#CBD5E1") : Brushes.Transparent,
+                    : widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? BrushOf("#CBD5E1") : Brushes.Transparent,
                 BorderThickness = new Thickness(_selectedTextWidgetId == widget.Id
-                    ? 2 : widget.Kind == TextWidgetKind.ValueTable ? 1 : 0),
-                CornerRadius = new CornerRadius(widget.Kind == TextWidgetKind.ValueTable ? 10 : 5),
+                    ? 2 : widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? 1 : 0),
+                CornerRadius = new CornerRadius(widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? 10 : 5),
                 Opacity = widget.Opacity * (ghosted ? 0.2 : 1),
                 IsHitTestVisible = false,
-                Child = new TextBlock
-                {
-                    Text = widget.Text, TextWrapping = TextWrapping.Wrap,
-                    FontFamily = new FontFamily(widget.Kind == TextWidgetKind.ValueTable ? "Cascadia Mono" : widget.FontFamily),
-                    FontSize = widget.FontSize,
-                    FontWeight = widget.IsBold ? FontWeights.Bold : FontWeights.Normal,
-                    FontStyle = widget.IsItalic ? FontStyles.Italic : FontStyles.Normal,
-                    Foreground = BrushOf(widget.Color), IsHitTestVisible = false
-                }
+                Child = CreateTextWidgetContent(widget)
             }, widget.X, widget.Y);
             if (_selectedTextWidgetId == widget.Id && !widget.IsLocked)
                 RenderElementResizeHandle(widget.X + widget.Width, widget.Y + widget.Height);
         }
+    }
+
+    private static FrameworkElement CreateTextWidgetContent(TextWidget widget)
+    {
+        if (widget.Kind == TextWidgetKind.Equation)
+        {
+            try
+            {
+                return new FormulaControl
+                {
+                    Formula = widget.Text,
+                    Scale = widget.FontSize,
+                    Foreground = BrushOf(widget.Color),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                };
+            }
+            catch
+            {
+                return new TextBlock
+                {
+                    Text = widget.Text, FontFamily = new FontFamily("Cascadia Mono"),
+                    Foreground = BrushOf("#B42318"), TextWrapping = TextWrapping.Wrap,
+                    IsHitTestVisible = false
+                };
+            }
+        }
+        return new TextBlock
+        {
+            Text = widget.Text, TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily(widget.Kind == TextWidgetKind.ValueTable ? "Cascadia Mono" : widget.FontFamily),
+            FontSize = widget.FontSize,
+            FontWeight = widget.IsBold ? FontWeights.Bold : FontWeights.Normal,
+            FontStyle = widget.IsItalic ? FontStyles.Italic : FontStyles.Normal,
+            Foreground = BrushOf(widget.Color), IsHitTestVisible = false
+        };
     }
 
     private void RenderElementResizeHandle(double x, double y) => AddCanvasChild(new Rectangle
@@ -165,7 +197,7 @@ public partial class MainWindow
                 break;
             case NotebookElementDrag.ResizeText:
                 if (_document.TextWidgets.FirstOrDefault(value => value.Id == _selectedTextWidgetId) is { } resizeText)
-                { resizeText.Width = System.Math.Clamp(_elementStartWidth + delta.X, 80, PageWidth - resizeText.X); resizeText.Height = System.Math.Clamp(_elementStartHeight + delta.Y, 44, PageHeight - (resizeText.Y - PageTop(PageIndexForY(resizeText.Y)))); }
+                { int page = PageIndexForY(resizeText.Y); resizeText.Width = System.Math.Clamp(_elementStartWidth + delta.X, 80, PageWidth - resizeText.X); resizeText.Height = System.Math.Clamp(_elementStartHeight + delta.Y, 44, PageHeightAt(page) - (resizeText.Y - PageTop(page))); }
                 break;
             case NotebookElementDrag.MoveImage:
                 if (_document.ImageWidgets.FirstOrDefault(value => value.Id == _selectedImageWidgetId) is { } image)
@@ -177,7 +209,8 @@ public partial class MainWindow
                     double ratio = _elementStartHeight <= 0 ? 1 : _elementStartWidth / _elementStartHeight;
                     double width = System.Math.Clamp(_elementStartWidth + delta.X, 40, PageWidth - resizeImage.X);
                     double height = width / ratio;
-                    double remaining = PageHeight - (resizeImage.Y - PageTop(PageIndexForY(resizeImage.Y)));
+                    int page = PageIndexForY(resizeImage.Y);
+                    double remaining = PageHeightAt(page) - (resizeImage.Y - PageTop(page));
                     if (height > remaining) { height = remaining; width = height * ratio; }
                     resizeImage.Width = width; resizeImage.Height = System.Math.Max(40, height);
                 }
@@ -193,7 +226,7 @@ public partial class MainWindow
     private double ClampElementY(double y, double height)
     {
         int page = PageIndexForY(y + height / 2);
-        return System.Math.Clamp(y, PageTop(page), PageTop(page) + PageHeight - height);
+        return System.Math.Clamp(y, PageTop(page), PageTop(page) + PageHeightAt(page) - height);
     }
 
     private bool FinishNotebookElementInteraction()
@@ -233,7 +266,8 @@ public partial class MainWindow
         _selectedImageWidgetId = image?.Id;
         var menu = new ContextMenu();
         if (text is not null)
-            menu.Items.Add(MenuAction("Edit text…", () => EditTextWidget(text)));
+            menu.Items.Add(MenuAction(text.Kind == TextWidgetKind.Equation ? "Edit equation…" : "Edit text…",
+                () => EditTextWidget(text)));
         bool locked = text?.IsLocked ?? image!.IsLocked;
         menu.Items.Add(MenuAction(locked ? "Unlock" : "Lock", () =>
         {
@@ -251,11 +285,12 @@ public partial class MainWindow
     private void CreateTextWidgetAt(Point location)
     {
         if (_document is null) return;
+        int page = PageIndexForY(location.Y);
         var widget = new TextWidget
         {
             X = ClampElementX(location.X, 280),
             Y = ClampElementY(location.Y, 110),
-            Color = _document.PaperStyle == PaperStyle.Dark ? "#F8FAFC" : "#111827"
+            Color = PageAt(page).PaperStyle == PaperStyle.Dark ? "#F8FAFC" : "#111827"
         };
         if (!ShowTextEditor(widget, true)) return;
         _document.TextWidgets.Add(widget);
@@ -266,7 +301,11 @@ public partial class MainWindow
 
     private void EditTextWidget(TextWidget widget)
     {
-        if (widget.IsLocked || !ShowTextEditor(widget, false)) return;
+        if (widget.IsLocked) return;
+        bool accepted = widget.Kind == TextWidgetKind.Equation
+            ? ShowEquationEditor(widget, false)
+            : ShowTextEditor(widget, false);
+        if (!accepted) return;
         RecordChange(); RenderNotebook();
     }
 
@@ -323,8 +362,8 @@ public partial class MainWindow
             var info = new FileInfo(dialog.FileName);
             if (info.Length > 25_000_000) throw new InvalidDataException("Images must be smaller than 25 MB.");
             bytes = File.ReadAllBytes(dialog.FileName);
-            if (_embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > 100_000_000)
-                throw new InvalidDataException("Embedded images in one notebook cannot exceed 100 MB.");
+            if (_embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > MaximumNotebookAssetBytes)
+                throw new InvalidDataException("Embedded assets in one notebook cannot exceed 500 MB.");
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Insert image", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
         var bitmap = DecodeBitmap(bytes);
@@ -360,7 +399,7 @@ public partial class MainWindow
         else if (_selectedImageWidgetId is Guid imageId && _document.ImageWidgets.FirstOrDefault(value => value.Id == imageId) is { } image &&
                  _embeddedAssets.TryGetValue(image.AssetKey, out var bytes))
         {
-            if (_embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > 100_000_000)
+            if (_embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > MaximumNotebookAssetBytes)
             {
                 _viewModel.StatusText = "Cannot duplicate image: notebook assets would exceed 100 MB";
                 return;
@@ -453,7 +492,7 @@ public partial class MainWindow
                     Text = text, X = 110 + offset * 16, Y = PageTop(page) + 100 + offset * 16,
                     Width = 420, Height = System.Math.Clamp(58 + text.Count(character => character == '\n') * 24, 80, 420),
                     FontSize = 18,
-                    Color = _document.PaperStyle == PaperStyle.Dark ? "#F8FAFC" : "#111827"
+                    Color = PageAt(page).PaperStyle == PaperStyle.Dark ? "#F8FAFC" : "#111827"
                 };
                 _document.TextWidgets.Add(widget);
                 SetTool(ToolMode.Move); _selectedTextWidgetId = widget.Id;
@@ -475,7 +514,7 @@ public partial class MainWindow
     {
         if (_document is null) return false;
         if (bytes.LongLength > 25_000_000 ||
-            _embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > 100_000_000)
+            _embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > MaximumNotebookAssetBytes)
         {
             _viewModel.StatusText = "Cannot paste image: notebook asset limit exceeded";
             return true;
@@ -493,7 +532,7 @@ public partial class MainWindow
             normalizedEncoder.Save(normalizedStream);
             bytes = normalizedStream.ToArray();
         }
-        if (_embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > 100_000_000)
+        if (_embeddedAssets.Values.Sum(value => value.LongLength) + bytes.LongLength > MaximumNotebookAssetBytes)
         {
             _viewModel.StatusText = "Cannot paste image: notebook asset limit exceeded";
             return true;

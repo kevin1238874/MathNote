@@ -13,11 +13,11 @@ MathNote.Desktop (WPF, continuous paper + geometry event handlers)
 
 ## Document model
 
-`NoteDocument` owns `pageCount`, paper style, a list of named `GeometryPoint` entities and a list of `GeometryItem` entities. Each figure may reference multiple shared points via `PointIds`. **Move a vertex** -> all dependent figures use its new position at render time. Midpoints, polygon centroids and circumcenters store `Parents`, not disconnected visual copies, so they recompute after their parents move. Legacy independent coordinate shapes stay compatible.
+`NoteDocument` owns stable per-page metadata, paper style, a list of named `GeometryPoint` entities and a list of `GeometryItem` entities. Each page records physical dimensions and may reference a protected embedded PDF-page background. Each figure may reference multiple shared points via `PointIds`. **Move a vertex** -> all dependent figures use its new position at render time. Midpoints, polygon centroids and circumcenters store `Parents`, not disconnected visual copies, so they recompute after their parents move. Legacy independent coordinate shapes stay compatible.
 
 A graph remains a first-class, independent `GeometryItem` for file compatibility. Its authoring, rendering and interaction are temporarily disabled in the current notebook UI.
 
-The `.mathnote` ZIP contains `manifest.json` and `ink.isf`. `manifest.json` stores all physical pages' metadata and mathematical objects; `ink.isf` contains stroke coordinates across the same scrollable global space.
+The `.mathnote` ZIP contains `manifest.json`, `ink.isf` and optional embedded assets. `manifest.json` stores all physical pages' metadata and mathematical objects; `ink.isf` contains stroke coordinates across the same scrollable global space. PDF pages are rendered offline through `Windows.Data.Pdf`, stored as bounded PNG assets and composited below editable annotations. LaTeX source is persisted as an equation widget and rendered by WPF-Math.
 
 ## Future geometry engine direction
 

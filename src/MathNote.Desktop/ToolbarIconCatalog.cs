@@ -8,7 +8,7 @@ namespace MathNote.Desktop;
 
 internal enum ToolMode
 {
-    Pen, Highlighter, Eraser, InkSelect, Move, Delete,
+    Pen, Highlighter, Eraser, RegionEraser, InkSelect, Move, Delete,
     Pan, ShowHideObject, ShowHideLabel, CopyVisualStyle, ViewDelete,
     Point, PointOnObject, AttachDetach, Midpoint, Intersect,
     Segment, SegmentLength, Line, Ray, Polyline, Vector, VectorFromPoint,
@@ -31,6 +31,7 @@ internal static class ToolbarIconCatalog
             [ToolMode.Pen] = "pen",
             [ToolMode.Highlighter] = "highlighter",
             [ToolMode.Eraser] = "ink-eraser",
+            [ToolMode.RegionEraser] = "ink-eraser",
             [ToolMode.InkSelect] = "ink-select",
             [ToolMode.Delete] = "delete",
             [ToolMode.Point] = "point",

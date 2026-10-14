@@ -9,25 +9,38 @@ namespace MathNote.Pdf;
 /// <summary>Offline, paginated JPEG-backed PDF writer (one actual PDF page per note page).</summary>
 public static class PdfPageExporter
 {
+    public sealed record ExportPage(BitmapSource Bitmap, double WidthPoints, double HeightPoints);
+
     public static void Export(BitmapSource bitmap, string filePath) => ExportPages(new[] { bitmap }, filePath);
 
     public static void ExportPages(IReadOnlyList<BitmapSource> pages, string filePath)
+        => ExportPages(pages.Select(page => new ExportPage(page, 595.28, 841.89)).ToList(), filePath);
+
+    public static void ExportPages(IReadOnlyList<ExportPage> pages, string filePath)
     {
         if (pages.Count == 0) throw new ArgumentException("At least one page is required.");
         if (pages.Count > 500) throw new ArgumentOutOfRangeException(nameof(pages));
 
-        var images = new List<(byte[] Data, int Width, int Height)>();
-        foreach (var bitmap in pages)
+        var images = new List<(byte[] Data, int Width, int Height, double WidthPoints, double HeightPoints)>();
+        foreach (var page in pages)
         {
+            BitmapSource bitmap = page.Bitmap;
+            if (!double.IsFinite(page.WidthPoints) || !double.IsFinite(page.HeightPoints) ||
+                page.WidthPoints <= 0 || page.HeightPoints <= 0)
+                throw new ArgumentOutOfRangeException(nameof(pages), "PDF page dimensions must be positive finite values.");
             var bgr = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0);
-            var jpeg = new JpegBitmapEncoder { QualityLevel = 90 };
+            // Notebook pages contain a lot of high-contrast text and thin ink. Quality 90
+            // produced visible ringing around those edges even when the source bitmap was
+            // rendered at print resolution. Keep JPEG for predictable PDF size (especially
+            // for imported/scanned pages), but use a near-lossless setting.
+            var jpeg = new JpegBitmapEncoder { QualityLevel = 98 };
             jpeg.Frames.Add(BitmapFrame.Create(bgr));
             using var memory = new MemoryStream();
             jpeg.Save(memory);
-            images.Add((memory.ToArray(), bitmap.PixelWidth, bitmap.PixelHeight));
+            images.Add((memory.ToArray(), bitmap.PixelWidth, bitmap.PixelHeight,
+                page.WidthPoints, page.HeightPoints));
         }
 
-        const double pw = 595.28, ph = 841.89; // A4 portrait
         static string N(double n) => n.ToString("0.###", CultureInfo.InvariantCulture);
         using var output = new FileStream(filePath, FileMode.Create, FileAccess.Write);
         int objectCount = 2 + 3 * images.Count;
@@ -48,7 +61,7 @@ public static class PdfPageExporter
             int pageObj = 3 + 3 * i, imageObj = pageObj + 1, contentObj = pageObj + 2;
             var img = images[i];
             Begin(pageObj);
-            Write($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(pw)} {N(ph)}] ");
+            Write($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(img.WidthPoints)} {N(img.HeightPoints)}] ");
             Write($"/Resources << /XObject << /Im0 {imageObj} 0 R >> >> /Contents {contentObj} 0 R >>");
             End();
 
@@ -58,7 +71,8 @@ public static class PdfPageExporter
             output.Write(img.Data);
             Write("\nendstream"); End();
 
-            byte[] command = Encoding.ASCII.GetBytes($"q {N(pw)} 0 0 {N(ph)} 0 0 cm /Im0 Do Q\n");
+            byte[] command = Encoding.ASCII.GetBytes(
+                $"q {N(img.WidthPoints)} 0 0 {N(img.HeightPoints)} 0 0 cm /Im0 Do Q\n");
             Begin(contentObj);
             Write($"<< /Length {command.Length} >>\nstream\n");
             output.Write(command);

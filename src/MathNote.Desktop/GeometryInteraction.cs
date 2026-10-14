@@ -3,10 +3,13 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using MathNote.Domain;
+using MathNote.Ink;
 using ExpressionEvaluator = MathNote.Math.ExpressionEvaluator;
 
 namespace MathNote.Desktop;
@@ -165,42 +168,122 @@ public partial class MainWindow
         }
     }
 
-    private static double PageTop(int page) => page * (PageHeight + PageGap);
+    private NotebookPage PageAt(int page)
+    {
+        if (_document is null || _document.Pages.Count == 0)
+            return NotebookPage.Create(PaperSizeKind.A4, false, _document?.PaperStyle ?? PaperStyle.Ruled);
+        return _document.Pages[System.Math.Clamp(page, 0, _document.Pages.Count - 1)];
+    }
+
+    private double PageHeightAt(int page)
+    {
+        NotebookPage metadata = PageAt(page);
+        double minimumWidth = metadata.SizeKind == PaperSizeKind.SourcePdf ? 18 : 72;
+        double ratio = metadata.HeightPoints / System.Math.Max(minimumWidth, metadata.WidthPoints);
+        return System.Math.Clamp(PageWidth * ratio, 320, 3_200);
+    }
+
+    private double PageTop(int page)
+    {
+        if (_document is null || page <= 0) return 0;
+        double top = 0;
+        for (int index = 0; index < System.Math.Min(page, _document.PageCount); index++)
+            top += PageHeightAt(index) + PageGap;
+        return top;
+    }
+
+    private double NotebookHeight()
+    {
+        if (_document is null || _document.PageCount == 0) return PageHeight;
+        return Enumerable.Range(0, _document.PageCount).Sum(PageHeightAt) +
+               (_document.PageCount - 1) * PageGap;
+    }
+
+    private BitmapSource? DecodePdfBackground(string key, byte[] bytes)
+    {
+        if (_pdfBackgroundCache.TryGetValue(key, out BitmapSource? cached))
+        {
+            _pdfBackgroundLru.Remove(key);
+            _pdfBackgroundLru.AddLast(key);
+            return cached;
+        }
+        BitmapSource? decoded = DecodeBitmap(bytes);
+        if (decoded is null) return null;
+        long pixels = (long)decoded.PixelWidth * decoded.PixelHeight;
+        if (pixels > MaximumPdfBackgroundCachePixels) return decoded;
+        while (_pdfBackgroundLru.First is { } oldest &&
+               _pdfBackgroundCachedPixels + pixels > MaximumPdfBackgroundCachePixels)
+        {
+            string evicted = oldest.Value;
+            _pdfBackgroundLru.RemoveFirst();
+            _pdfBackgroundCache.Remove(evicted);
+            if (_pdfBackgroundPixels.Remove(evicted, out long removedPixels))
+                _pdfBackgroundCachedPixels -= removedPixels;
+        }
+        _pdfBackgroundCache[key] = decoded;
+        _pdfBackgroundPixels[key] = pixels;
+        _pdfBackgroundLru.AddLast(key);
+        _pdfBackgroundCachedPixels += pixels;
+        return decoded;
+    }
+
+    private void ClearPdfBackgroundCache()
+    {
+        _pdfBackgroundCache.Clear();
+        _pdfBackgroundPixels.Clear();
+        _pdfBackgroundLru.Clear();
+        _pdfBackgroundCachedPixels = 0;
+    }
 
     private void RenderNotebook()
     {
         Board.Children.Clear();
         if (_document is null) return;
         Board.Width = PageWidth;
-        Board.Height = _document.PageCount * PageHeight + (_document.PageCount - 1) * PageGap;
+        Board.Height = NotebookHeight();
         BoardHost.Width = Board.Width;
         BoardHost.Height = Board.Height;
         InkSelectionOverlay.Width = Board.Width;
         InkSelectionOverlay.Height = Board.Height;
         UpdateBoardScrollExtent();
+        int pdfCenter = _forcedPdfBackgroundPage ?? CurrentPageIndex();
+        _pdfBackgroundWindowCenter = pdfCenter;
 
         for (int page = 0; page < _document.PageCount; page++)
         {
             double top = PageTop(page);
-            bool darkPaper = _document.PaperStyle == PaperStyle.Dark;
+            double pageHeight = PageHeightAt(page);
+            NotebookPage metadata = PageAt(page);
+            PaperStyle pageStyle = metadata.PaperStyle;
+            bool darkPaper = pageStyle == PaperStyle.Dark;
             AddCanvasChild(new Rectangle
             {
-                Width = PageWidth, Height = PageHeight,
-                Fill = PaperBackground(_document.PaperStyle),
+                Width = PageWidth, Height = pageHeight,
+                Fill = PaperBackground(pageStyle),
                 Stroke = BrushOf(darkPaper ? "#334155" : "#CBD5E1"), StrokeThickness = 1,
                 IsHitTestVisible = false
             }, 0, top);
-            if (_document.PaperStyle == PaperStyle.Ruled)
+            if (metadata.HasPdfBackground && System.Math.Abs(page - pdfCenter) <= 2 &&
+                _embeddedAssets.TryGetValue(metadata.BackgroundAssetKey!, out byte[]? backgroundBytes) &&
+                DecodePdfBackground(metadata.BackgroundAssetKey!, backgroundBytes) is { } background)
             {
-                for (double y = top + 54; y < top + PageHeight; y += 42)
-                    AddLine(0, y, PageWidth, y, BrushOf("#D7EAF8"), 1);
-                AddLine(76, top, 76, top + PageHeight, BrushOf("#F3C3C8"), 1.2);
+                AddCanvasChild(new Image
+                {
+                    Source = background, Width = PageWidth, Height = pageHeight,
+                    Stretch = Stretch.Fill, IsHitTestVisible = false, SnapsToDevicePixels = true
+                }, 0, top);
             }
-            else if (_document.PaperStyle == PaperStyle.Grid)
+            else if (pageStyle == PaperStyle.Ruled)
+            {
+                for (double y = top + 54; y < top + pageHeight; y += 42)
+                    AddLine(0, y, PageWidth, y, BrushOf("#D7EAF8"), 1);
+                AddLine(76, top, 76, top + pageHeight, BrushOf("#F3C3C8"), 1.2);
+            }
+            else if (pageStyle == PaperStyle.Grid)
             {
                 for (double x = 30; x < PageWidth; x += 35)
-                    AddLine(x, top, x, top + PageHeight, BrushOf("#DCEAF5"), 0.8);
-                for (double y = top + 30; y < top + PageHeight; y += 35)
+                    AddLine(x, top, x, top + pageHeight, BrushOf("#DCEAF5"), 0.8);
+                for (double y = top + 30; y < top + pageHeight; y += 35)
                     AddLine(0, y, PageWidth, y, BrushOf("#DCEAF5"), 0.8);
             }
             AddCanvasChild(new TextBlock
@@ -208,6 +291,23 @@ public partial class MainWindow
                 Text = $"Page {page + 1}", FontSize = 11,
                 Foreground = BrushOf(darkPaper ? "#64748B" : "#94A3B8"), IsHitTestVisible = false
             }, PageWidth - 65, top + 15);
+            if (metadata.HasPdfBackground)
+            {
+                string source = string.IsNullOrWhiteSpace(metadata.BackgroundSourceName)
+                    ? "Imported PDF" : metadata.BackgroundSourceName;
+                string sourcePage = metadata.BackgroundSourcePage is int number ? $" · source page {number}" : "";
+                AddCanvasChild(new Border
+                {
+                    Background = BrushOf("#FFFFFF", 0.94), BorderBrush = BrushOf("#D9E2EC"),
+                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(9, 4, 9, 4), IsHitTestVisible = false,
+                    Child = new TextBlock
+                    {
+                        Text = $"PDF · {source}{sourcePage}", FontSize = 10,
+                        Foreground = BrushOf("#475569")
+                    }
+                }, 14, top + 13);
+            }
         }
 
         bool revealHiddenObjects = _tool == ToolMode.ShowHideObject;
@@ -1050,13 +1150,13 @@ public partial class MainWindow
         return inside;
     }
 
-    private static (Point Start, Point End)? ExtendedLineEndpoints(Point a, Point b, bool ray)
+    private (Point Start, Point End)? ExtendedLineEndpoints(Point a, Point b, bool ray)
     {
         Vector direction = b - a;
         if (direction.LengthSquared < 0.001) return null;
 
-        int page = System.Math.Max(0, (int)(a.Y / (PageHeight + PageGap)));
-        double top = PageTop(page), bottom = top + PageHeight;
+        int page = PageIndexForY(a.Y);
+        double top = PageTop(page), bottom = top + PageHeightAt(page);
         var hits = new List<(double T, Point Point)>();
 
         void Add(double t)
@@ -1120,8 +1220,13 @@ public partial class MainWindow
             foreach (var text in _document.TextWidgets)
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
                     text.Id, false,
-                    text.Kind == TextWidgetKind.ValueTable ? text.Name : text.Text.Replace('\n', ' ').Trim(),
-                    text.Kind == TextWidgetKind.ValueTable ? "Value table" : "Text box",
+                    text.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? text.Name : text.Text.Replace('\n', ' ').Trim(),
+                    text.Kind switch
+                    {
+                        TextWidgetKind.ValueTable => "Value table",
+                        TextWidgetKind.Equation => "Math equation",
+                        _ => "Text box"
+                    },
                     text.IsVisible, text.IsLocked, "Text"));
             foreach (var image in _document.ImageWidgets)
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
@@ -1472,7 +1577,7 @@ public partial class MainWindow
     private bool IsPointerOverToolInput(Point position)
     {
         if (_document is null || _tool is ToolMode.Pen or ToolMode.Highlighter or
-            ToolMode.Eraser or ToolMode.InkSelect or ToolMode.Pan)
+            ToolMode.Eraser or ToolMode.RegionEraser or ToolMode.InkSelect or ToolMode.Pan)
             return false;
 
         var point = HitPoint(position);
@@ -1541,19 +1646,20 @@ public partial class MainWindow
     {
         if (_document is null || p.X < 0 || p.X > PageWidth || p.Y < 0 || p.Y >= Board.Height)
             return false;
-        return p.Y % (PageHeight + PageGap) <= PageHeight;
+        int page = PageIndexForY(p.Y);
+        return p.Y >= PageTop(page) && p.Y <= PageTop(page) + PageHeightAt(page);
     }
 
     private double ClampToPaper(double y)
     {
         y = System.Math.Clamp(y, 0, Board.Height);
-        double span = PageHeight + PageGap;
-        int page = System.Math.Min((_document?.PageCount ?? 1) - 1, (int)(y / span));
+        int page = PageIndexForY(y);
         double local = y - PageTop(page);
-        if (local <= PageHeight) return y;
-        bool nearerNextPage = local - PageHeight > PageGap / 2 &&
+        double pageHeight = PageHeightAt(page);
+        if (local <= pageHeight) return y;
+        bool nearerNextPage = local - pageHeight > PageGap / 2 &&
             _document is not null && page + 1 < _document.PageCount;
-        return nearerNextPage ? PageTop(page + 1) : PageTop(page) + PageHeight;
+        return nearerNextPage ? PageTop(page + 1) : PageTop(page) + pageHeight;
     }
 
     private string NextPointLabel() => GeometryEngine.NextLabel(_document!);
@@ -1912,24 +2018,48 @@ public partial class MainWindow
                 double circleRadius = (radius - center).Length;
                 if (distance + 0.0001 < circleRadius)
                     throw new InvalidDataException("A point inside the circle has no real tangent.");
-                int count = System.Math.Abs(distance - circleRadius) < 0.001 ? 1 : 2;
                 GeometryItem? last = null;
-                for (int branch = 0; branch < count; branch++)
+                if (System.Math.Abs(distance - circleRadius) < 0.001)
                 {
-                    var tangent = new GeometryPoint
+                    // When the selected point is already on the circle, the tangent
+                    // point is the source itself. Use a hidden perpendicular helper
+                    // so the resulting line has the tangent direction instead of two
+                    // coincident endpoints.
+                    var helper = new GeometryPoint
                     {
-                        Label = NextPointLabel(), Kind = GeometryPointKind.TangentPoint,
-                        Parents = [sourceId, centerId, radiusId], Parameter1 = branch,
+                        Label = NextPointLabel(), Kind = GeometryPointKind.PerpendicularHelper,
+                        Parents = [sourceId, centerId, sourceId],
+                        IsVisible = false, ShowLabel = false,
                         Color = GeometryConstructionService.DependentPointColor
                     };
-                    _document.Points.Add(tangent);
+                    _document.Points.Add(helper);
                     last = new GeometryItem
                     {
-                        Kind = GeometryKind.Line, PointIds = [sourceId, tangent.Id],
+                        Kind = GeometryKind.Line, PointIds = [sourceId, helper.Id],
                         Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
                         FillColor = DefaultGeometryColor
                     };
                     _document.Geometry.Add(last);
+                }
+                else
+                {
+                    for (int branch = 0; branch < 2; branch++)
+                    {
+                        var tangent = new GeometryPoint
+                        {
+                            Label = NextPointLabel(), Kind = GeometryPointKind.TangentPoint,
+                            Parents = [sourceId, centerId, radiusId], Parameter1 = branch,
+                            Color = GeometryConstructionService.DependentPointColor
+                        };
+                        _document.Points.Add(tangent);
+                        last = new GeometryItem
+                        {
+                            Kind = GeometryKind.Line, PointIds = [sourceId, tangent.Id],
+                            Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
+                            FillColor = DefaultGeometryColor
+                        };
+                        _document.Geometry.Add(last);
+                    }
                 }
                 _selectedItemId = last?.Id;
             }
@@ -2860,12 +2990,12 @@ public partial class MainWindow
         desired.X = System.Math.Clamp(desired.X, -minX, PageWidth - maxX);
 
         var pages = _dragVertexPositions.Values
-            .Select(p => System.Math.Max(0, (int)(p.Y / (PageHeight + PageGap))))
+            .Select(p => PageIndexForY(p.Y))
             .Distinct().ToList();
         if (pages.Count == 1)
         {
             double top = PageTop(pages[0]);
-            double bottom = top + PageHeight;
+            double bottom = top + PageHeightAt(pages[0]);
             double minY = _dragVertexPositions.Values.Min(p => p.Y);
             double maxY = _dragVertexPositions.Values.Max(p => p.Y);
             desired.Y = System.Math.Clamp(desired.Y, top - minY, bottom - maxY);
@@ -3098,6 +3228,12 @@ public partial class MainWindow
         if (_tool == ToolMode.Eraser)
         {
             EraseGeometryAt(location);
+            return;
+        }
+        if (_tool == ToolMode.RegionEraser)
+        {
+            _regionEraseGesture = true;
+            _regionEraseChanged = false;
             return;
         }
         if (_tool is ToolMode.Pen or ToolMode.Highlighter)
@@ -3390,7 +3526,7 @@ public partial class MainWindow
                 : IsPointerOverToolInput(hover)
                 ? Cursors.Hand
                 : _tool is ToolMode.Pen or ToolMode.Highlighter ? Cursors.Pen
-                : _tool == ToolMode.Eraser ? Cursors.Cross
+                : _tool is ToolMode.Eraser or ToolMode.RegionEraser ? Cursors.Cross
                 : _tool == ToolMode.Pan ? Cursors.SizeAll
                 : Cursors.Arrow;
             return;
@@ -3501,6 +3637,13 @@ public partial class MainWindow
 
     private void Board_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_regionEraseGesture)
+        {
+            _regionEraseGesture = false;
+            if (_regionEraseChanged) RecordChange();
+            _regionEraseChanged = false;
+            return;
+        }
         if (_tool == ToolMode.InkSelect)
         {
             ScheduleInkSelectionRearm();
@@ -3609,8 +3752,21 @@ public partial class MainWindow
 
     private void Board_PreviewStylusDown(object sender, StylusDownEventArgs e)
     {
+        if (_tool == ToolMode.RegionEraser)
+        {
+            _regionEraseGesture = true;
+            _regionEraseChanged = false;
+        }
         if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
             EraseGeometryAt(e.GetPosition(Board));
+    }
+
+    private void Board_PreviewStylusUp(object sender, StylusEventArgs e)
+    {
+        if (!_regionEraseGesture) return;
+        _regionEraseGesture = false;
+        if (_regionEraseChanged) RecordChange();
+        _regionEraseChanged = false;
     }
 
     private void Board_PreviewStylusMove(object sender, StylusEventArgs e)
@@ -3635,6 +3791,7 @@ public partial class MainWindow
         {
             ToolMode.Pen or ToolMode.Highlighter => InkCanvasEditingMode.Ink,
             ToolMode.Eraser => InkCanvasEditingMode.EraseByStroke,
+            ToolMode.RegionEraser => InkCanvasEditingMode.EraseByPoint,
             ToolMode.InkSelect => InkCanvasEditingMode.Select,
             _ => InkCanvasEditingMode.None
         };
@@ -3816,6 +3973,15 @@ public partial class MainWindow
         });
         menu.Items.Add(new Separator());
 
+        RecognizedInkShape? recognized = InkShapeRecognizer.Recognize(selected);
+        var recognize = MenuAction(recognized is null
+            ? "Recognize shape · no confident match"
+            : $"Convert to {RecognizedShapeName(recognized.Kind)}…",
+            () => { if (recognized is not null) ConfirmAndConvertSelectedInk(recognized); });
+        recognize.IsEnabled = recognized is not null;
+        menu.Items.Add(recognize);
+        menu.Items.Add(new Separator());
+
         var colour = new MenuItem { Header = "Change ink colour" };
         string[] colors =
         [
@@ -3842,6 +4008,7 @@ public partial class MainWindow
         var removeHighlight = MenuAction("Remove highlight", RemoveSelectedHighlights);
         removeHighlight.IsEnabled = selected.Any(stroke => stroke.DrawingAttributes.IsHighlighter);
         menu.Items.Add(removeHighlight);
+        menu.Items.Add(MenuAction("Duplicate", DuplicateSelectedInk));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuAction("Delete", DeleteSelectedFigure));
         menu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
@@ -3852,6 +4019,100 @@ public partial class MainWindow
         });
         menu.IsOpen = true;
         return true;
+    }
+
+    private static string RecognizedShapeName(RecognizedInkShapeKind kind) => kind switch
+    {
+        RecognizedInkShapeKind.Line => "line segment",
+        RecognizedInkShapeKind.Circle => "circle",
+        RecognizedInkShapeKind.Triangle => "triangle",
+        RecognizedInkShapeKind.Rectangle => "rectangle",
+        _ => "shape"
+    };
+
+    private void ConfirmAndConvertSelectedInk(RecognizedInkShape recognized)
+    {
+        if (_document is null) return;
+        StrokeCollection selected = Board.GetSelectedStrokes();
+        if (selected.Count == 0) return;
+        string shape = RecognizedShapeName(recognized.Kind);
+        var keep = new Button { Content = "Keep ink", Width = 92, Height = 38, IsCancel = true };
+        var convert = new Button
+        {
+            Content = $"Create {shape}", MinWidth = 132, Height = 38, IsDefault = true,
+            Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(14, 0, 14, 0),
+            Background = BrushOf("#4F46E5"), Foreground = Brushes.White
+        };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(keep); buttons.Children.Add(convert);
+        var root = new StackPanel { Margin = new Thickness(24) };
+        root.Children.Add(new TextBlock { Text = "Recognize handwritten shape", FontSize = 21, FontWeight = FontWeights.SemiBold });
+        root.Children.Add(new TextBlock
+        {
+            Text = $"MathNote found a {shape} with {recognized.Confidence:P0} confidence.",
+            FontSize = 15, Margin = new Thickness(0, 8, 0, 5), Foreground = BrushOf("#334155")
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "The selected pen stroke will be replaced by editable geometry. Its vertices can be moved and used by the geometry tools.",
+            TextWrapping = TextWrapping.Wrap, Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 0, 0, 18)
+        });
+        root.Children.Add(InfoCard("Nothing changes until you confirm. Undo restores the original ink."));
+        root.Children.Add(new Border { Child = buttons, Margin = new Thickness(0, 22, 0, 0) });
+        var dialog = new Window
+        {
+            Owner = this, Title = "Recognize shape", Width = 500, Height = 330,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+            Background = BrushOf("#F8FAFC"), Content = root
+        };
+        convert.Click += (_, _) => dialog.DialogResult = true;
+        if (dialog.ShowDialog() != true) return;
+
+        var construction = new GeometryConstructionService(_document);
+        try
+        {
+            switch (recognized.Kind)
+            {
+                case RecognizedInkShapeKind.Line:
+                {
+                    List<Guid> points = recognized.Vertices.Take(2)
+                        .Select(point => construction.AddFreePoint(point.X, point.Y).Id).ToList();
+                    construction.AddFigure(GeometryKind.Segment, points);
+                    break;
+                }
+                case RecognizedInkShapeKind.Circle:
+                {
+                    GeometryPoint center = construction.AddFreePoint(recognized.Center.X, recognized.Center.Y);
+                    GeometryPoint radius = construction.AddFreePoint(
+                        recognized.Center.X + recognized.Radius, recognized.Center.Y);
+                    construction.AddFigure(GeometryKind.Circle, [center.Id, radius.Id]);
+                    break;
+                }
+                case RecognizedInkShapeKind.Triangle:
+                {
+                    List<Guid> points = recognized.Vertices.Select(point =>
+                        construction.AddFreePoint(point.X, point.Y).Id).ToList();
+                    construction.AddTriangle(points);
+                    break;
+                }
+                case RecognizedInkShapeKind.Rectangle:
+                {
+                    List<Guid> points = recognized.Vertices.Select(point =>
+                        construction.AddFreePoint(point.X, point.Y).Id).ToList();
+                    construction.AddPolygon(points, "Rectangle");
+                    break;
+                }
+            }
+            Board.Strokes.StrokesChanged -= OnStrokesChanged;
+            try { Board.Select(new StrokeCollection()); Board.Strokes.Remove(selected); }
+            finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
+            ClearGeometrySelection(); RenderNotebook(); RecordChange();
+            _viewModel.StatusText = $"Ink converted to editable {shape}";
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(this, exception.Message, "Recognize shape", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void UpdateSelectedInk(Action<System.Windows.Ink.DrawingAttributes> update, string status)
@@ -4138,6 +4399,11 @@ public partial class MainWindow
     private void DuplicateSelected()
     {
         if (_document is null) return;
+        if (Board.GetSelectedStrokes().Count > 0)
+        {
+            DuplicateSelectedInk();
+            return;
+        }
         var pointIds = SelectedPointIds().ToList();
         var itemIds = SelectedItemIds().ToList();
         if (pointIds.Count == 0 && itemIds.Count == 0) return;
@@ -4165,6 +4431,26 @@ public partial class MainWindow
         RenderNotebook();
         int count = duplicatedPoints.Count + duplicatedItems.Count;
         _viewModel.StatusText = count == 1 ? "Object duplicated" : $"{count} objects duplicated";
+    }
+
+    private void DuplicateSelectedInk()
+    {
+        StrokeCollection selected = Board.GetSelectedStrokes();
+        if (selected.Count == 0) return;
+        var copies = new StrokeCollection();
+        var offset = new Matrix(1, 0, 0, 1, 20, 20);
+        foreach (Stroke stroke in selected)
+        {
+            Stroke copy = stroke.Clone();
+            copy.Transform(offset, true);
+            copies.Add(copy);
+        }
+        Board.Strokes.StrokesChanged -= OnStrokesChanged;
+        try { Board.Strokes.Add(copies); Board.Select(copies); }
+        finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
+        UpdateInkSelectionHandles();
+        RecordChange();
+        _viewModel.StatusText = copies.Count == 1 ? "Ink stroke duplicated" : $"{copies.Count} ink strokes duplicated";
     }
 
     private void MoveSelectedLayer(bool toFront)
@@ -4585,9 +4871,9 @@ public partial class MainWindow
             return;
         }
         double top = BoardScroller.VerticalOffset / _scale.ScaleY + 100;
-        int page = System.Math.Max(0, (int)(top / (PageHeight + PageGap)));
+        int page = PageIndexForY(top);
         top = System.Math.Max(PageTop(page) + 60, top);
-        if (top + 355 > PageTop(page) + PageHeight)
+        if (top + 355 > PageTop(page) + PageHeightAt(page))
             top = PageTop(page) + 100;
         _document.Geometry.Add(new GeometryItem
         {

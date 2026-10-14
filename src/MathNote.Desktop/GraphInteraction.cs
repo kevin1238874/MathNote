@@ -769,7 +769,7 @@ public partial class MainWindow
         }
         int tableNumber = _document.TextWidgets.Count(value => value.Kind == TextWidgetKind.ValueTable) + 1;
         double width = System.Math.Min(760, 55 + (compiled.Count + 1) * 125);
-        double pageBottom = PageTop(CurrentPageIndex()) + PageHeight;
+        double pageBottom = PageTop(CurrentPageIndex()) + PageHeightAt(CurrentPageIndex());
         double yPosition = graph.Y + graph.Height + 22;
         double height = System.Math.Min(560, 56 + rowCount * 19);
         if (yPosition + height > pageBottom - 20) yPosition = PageTop(CurrentPageIndex()) + 90;

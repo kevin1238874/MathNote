@@ -11,6 +11,8 @@ public sealed record GeometryDocumentState(
     int PaperStyleVersion,
     PaperStyle PaperStyle,
     bool ShowGrid,
+    int PageLayoutVersion,
+    IReadOnlyList<NotebookPage> Pages,
     IReadOnlyList<GeometryPoint> Points,
     IReadOnlyList<GeometryItem> Geometry,
     IReadOnlyList<GraphWidget> Graphs,
@@ -31,6 +33,8 @@ public sealed record GeometryDocumentState(
             document.PaperStyleVersion,
             document.PaperStyle,
             document.ShowGrid,
+            document.PageLayoutVersion,
+            (document.Pages ?? new List<NotebookPage>()).Select(page => page.Copy()).ToList(),
             document.Points.Select(point => point.Copy()).ToList(),
             document.Geometry.Select(item => item.Copy()).ToList(),
             (document.Graphs ?? new List<GraphWidget>()).Select(graph => graph.Copy()).ToList(),
@@ -51,6 +55,8 @@ public sealed record GeometryDocumentState(
         document.PaperStyleVersion = PaperStyleVersion;
         document.PaperStyle = PaperStyle;
         document.ShowGrid = ShowGrid;
+        document.PageLayoutVersion = PageLayoutVersion;
+        document.Pages = Pages.Select(page => page.Copy()).ToList();
         document.Points = Points.Select(point => point.Copy()).ToList();
         document.Geometry = Geometry.Select(item => item.Copy()).ToList();
         document.Graphs = Graphs.Select(graph => graph.Copy()).ToList();

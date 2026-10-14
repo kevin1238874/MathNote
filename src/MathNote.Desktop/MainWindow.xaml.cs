@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private const double PageGap = 24;
     private const int MaximumPages = 80;
     private const int WmMouseHWheel = 0x020E;
+    private static readonly Guid StrokePageIdProperty = new("7B34D019-8BA9-44A9-8F55-8C32D10D91E8");
 
     private readonly NoteService _notes = new(new LocalNoteStore());
     private readonly MainViewModel _viewModel = new();
@@ -41,6 +42,16 @@ public partial class MainWindow : Window
     private readonly Stack<CanvasSnapshot> _undo = new();
     private readonly Stack<CanvasSnapshot> _redo = new();
     private Dictionary<string, byte[]> _embeddedAssets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, BitmapSource> _pdfBackgroundCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _pdfBackgroundPixels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _pdfBackgroundLru = new();
+    private long _pdfBackgroundCachedPixels;
+    private const long MaximumPdfBackgroundCachePixels = 32_000_000;
+    private int _pdfBackgroundWindowCenter = -1;
+    private int? _forcedPdfBackgroundPage;
+    private bool _pdfViewportRefreshPending;
+    private bool _regionEraseGesture;
+    private bool _regionEraseChanged;
 
     private NoteDocument? _document;
     private CanvasSnapshot? _lastSnapshot;
@@ -104,6 +115,12 @@ public partial class MainWindow : Window
     private double _inkResizeLastScaleX = 1;
     private double _inkResizeLastScaleY = 1;
     private StrokeCollection? _inkResizeStrokes;
+    private System.Windows.Shapes.Line? _inkRotationStem;
+    private FrameworkElement? _inkRotationHandle;
+    private bool _inkRotating;
+    private Point _inkRotationCenter;
+    private double _inkRotationLastAngle;
+    private StrokeCollection? _inkRotationStrokes;
 
     private sealed record CanvasSnapshot(
         byte[] Ink,
@@ -118,6 +135,7 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         BoardHost.RenderTransform = _scale;
         Board.Strokes.StrokesChanged += OnStrokesChanged;
+        Board.StrokeCollected += (_, args) => AssignStrokePage(args.Stroke);
         Board.SelectionMoved += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
         Board.SelectionResized += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
         Board.SelectionResizing += Board_SelectionResizing;
@@ -206,12 +224,19 @@ public partial class MainWindow : Window
             _document.Groups ??= new List<MathNote.Domain.GeometryGroup>();
             _document.TextWidgets ??= new List<TextWidget>();
             _document.ImageWidgets ??= new List<ImageWidget>();
+            _document.Pages ??= new List<NotebookPage>();
             _embeddedAssets = (package.Assets ?? new Dictionary<string, byte[]>())
                 .ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+            ClearPdfBackgroundCache();
             foreach (var text in _document.TextWidgets)
             {
                 text.Name = string.IsNullOrWhiteSpace(text.Name)
-                    ? (text.Kind == TextWidgetKind.ValueTable ? "Value table" : "Text")
+                    ? text.Kind switch
+                    {
+                        TextWidgetKind.ValueTable => "Value table",
+                        TextWidgetKind.Equation => "Equation",
+                        _ => "Text"
+                    }
                     : text.Name;
                 text.Text = string.IsNullOrWhiteSpace(text.Text) ? "Text" : text.Text;
                 text.FontFamily = string.IsNullOrWhiteSpace(text.FontFamily) ? "Segoe UI" : text.FontFamily;
@@ -278,6 +303,30 @@ public partial class MainWindow : Window
                 cell.Operation ??= "CAS"; cell.Input ??= ""; cell.Output ??= ""; cell.Latex ??= "";
             }
             _document.PageCount = System.Math.Clamp(_document.PageCount, 1, MaximumPages);
+            bool pageLayoutMigrated = _document.PageLayoutVersion < 1 ||
+                                      _document.Pages.Count != _document.PageCount;
+            while (_document.Pages.Count < _document.PageCount)
+                _document.Pages.Add(NotebookPage.Create(PaperSizeKind.A4, false, _document.PaperStyle));
+            if (_document.Pages.Count > _document.PageCount)
+                _document.Pages.RemoveRange(_document.PageCount, _document.Pages.Count - _document.PageCount);
+            foreach (NotebookPage page in _document.Pages)
+            {
+                if (page.Id == Guid.Empty) { page.Id = Guid.NewGuid(); pageLayoutMigrated = true; }
+                double minimumPoints = page.SizeKind == PaperSizeKind.SourcePdf ? 18 : 72;
+                double maximumPoints = page.SizeKind == PaperSizeKind.SourcePdf ? 14400 : 2880;
+                if (!double.IsFinite(page.WidthPoints) || page.WidthPoints < minimumPoints || page.WidthPoints > maximumPoints)
+                { page.WidthPoints = 595.28; pageLayoutMigrated = true; }
+                if (!double.IsFinite(page.HeightPoints) || page.HeightPoints < minimumPoints || page.HeightPoints > maximumPoints)
+                { page.HeightPoints = 841.89; pageLayoutMigrated = true; }
+                if (page.HeightPoints / System.Math.Max(page.WidthPoints, 0.001) is < 0.35 or > 3.45)
+                {
+                    page.WidthPoints = 595.28; page.HeightPoints = 841.89;
+                    page.SizeKind = PaperSizeKind.Custom; pageLayoutMigrated = true;
+                }
+                if (!Enum.IsDefined(page.SizeKind)) { page.SizeKind = PaperSizeKind.Custom; pageLayoutMigrated = true; }
+                if (!Enum.IsDefined(page.PaperStyle)) { page.PaperStyle = _document.PaperStyle; pageLayoutMigrated = true; }
+            }
+            _document.PageLayoutVersion = 1;
             bool pointStylesMigrated = false;
             foreach (var item in _document.Geometry)
             {
@@ -319,6 +368,8 @@ public partial class MainWindow : Window
                 _document.PaperStyleVersion = 2;
                 _document.PaperStyle = PaperStyle.Ruled;
                 _document.ShowGrid = true;
+                if (pageLayoutMigrated)
+                    foreach (NotebookPage page in _document.Pages) page.PaperStyle = PaperStyle.Ruled;
             }
             if (migrated)
             {
@@ -350,6 +401,10 @@ public partial class MainWindow : Window
                 _document.PaperStyle = PaperStyle.Ruled;
                 _document.ShowGrid = true;
                 _document.PageCount = 1;
+                _document.Pages = new List<NotebookPage>
+                {
+                    NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Ruled)
+                };
             }
             bool polygonEdgesMigrated =
                 new GeometryConstructionService(_document).EnsurePolygonEdges() > 0;
@@ -366,7 +421,7 @@ public partial class MainWindow : Window
             _undo.Clear();
             _redo.Clear();
             _lastSnapshot = Capture();
-            _dirty = migrated || paperMigrated || polygonEdgesMigrated || pointStylesMigrated;
+            _dirty = migrated || paperMigrated || pageLayoutMigrated || polygonEdgesMigrated || pointStylesMigrated;
             if (_dirty) _revision++;
             ApplyDefaultToolbarWorkspace();
             BoardScroller.ScrollToVerticalOffset(0);
@@ -374,6 +429,8 @@ public partial class MainWindow : Window
             _autoPageAppendArmed = true;
             _viewModel.StatusText = migrated
                 ? "Legacy v0.1 notebook migrated to page 1 • save is pending"
+                : pageLayoutMigrated
+                    ? "Page metadata upgraded for PDF and custom paper · save is pending"
                 : polygonEdgesMigrated
                     ? "Polygon sides upgraded to selectable objects • save is pending"
                     : pointStylesMigrated
@@ -387,7 +444,35 @@ public partial class MainWindow : Window
     {
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
         Board.Strokes = collection;
+        foreach (Stroke stroke in Board.Strokes) AssignStrokePage(stroke);
         Board.Strokes.StrokesChanged += OnStrokesChanged;
+    }
+
+    private void AssignStrokePage(Stroke stroke, int? requestedPage = null)
+    {
+        if (_document is null || _document.PageCount == 0 || stroke.ContainsPropertyData(StrokePageIdProperty)) return;
+        Rect bounds = stroke.GetBounds();
+        int page = requestedPage ?? PageIndexForY(bounds.Top + bounds.Height / 2);
+        page = System.Math.Clamp(page, 0, _document.PageCount - 1);
+        try { stroke.AddPropertyData(StrokePageIdProperty, PageAt(page).Id.ToString("D")); }
+        catch (ArgumentException) { /* Some third-party ISF metadata implementations reject custom properties. */ }
+    }
+
+    private int StrokePageIndex(Stroke stroke)
+    {
+        if (_document is null) return 0;
+        try
+        {
+            if (stroke.ContainsPropertyData(StrokePageIdProperty) &&
+                stroke.GetPropertyData(StrokePageIdProperty) is string raw && Guid.TryParse(raw, out Guid pageId))
+            {
+                int index = _document.Pages.FindIndex(page => page.Id == pageId);
+                if (index >= 0) return index;
+            }
+        }
+        catch (ArgumentException) { }
+        Rect bounds = stroke.GetBounds();
+        return PageIndexForY(bounds.Top + bounds.Height / 2);
     }
 
     private CanvasSnapshot Capture() => new(
@@ -405,6 +490,7 @@ public partial class MainWindow : Window
             snapshot.Document.Restore(_document);
             _embeddedAssets = snapshot.Assets.ToDictionary(
                 pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+            ClearPdfBackgroundCache();
             TitleBox.Text = _document.Title;
             _pendingPoints.Clear();
             _pendingItems.Clear();
@@ -416,7 +502,16 @@ public partial class MainWindow : Window
         MarkDirty();
     }
 
-    private void OnStrokesChanged(object? sender, StrokeCollectionChangedEventArgs e) => RecordChange();
+    private void OnStrokesChanged(object? sender, StrokeCollectionChangedEventArgs e)
+    {
+        foreach (Stroke stroke in e.Added) AssignStrokePage(stroke);
+        if (_regionEraseGesture)
+        {
+            _regionEraseChanged = true;
+            return;
+        }
+        RecordChange();
+    }
 
     private void RecordChange()
     {
@@ -732,32 +827,67 @@ public partial class MainWindow : Window
         {
             await SaveCurrentAsync();
             Board.UpdateLayout();
-            var pages = new List<BitmapSource>();
-            foreach (int p in selectedPages)
+            var pages = new List<PdfPageExporter.ExportPage>();
+            try
             {
-                // Draw only this physical page, not the gaps between note pages.
-                double top = p * (PageHeight + PageGap);
-                var visual = new DrawingVisual();
-                using (var context = visual.RenderOpen())
+                foreach (int p in selectedPages)
                 {
-                    var brush = new VisualBrush(Board)
-                    {
-                        ViewboxUnits = BrushMappingMode.Absolute,
-                        Viewbox = new Rect(0, top, PageWidth, PageHeight),
-                        ViewportUnits = BrushMappingMode.Absolute,
-                        Viewport = new Rect(0, 0, PageWidth, PageHeight),
-                        Stretch = Stretch.Fill
-                    };
-                    context.DrawRectangle(brush, null, new Rect(0, 0, PageWidth, PageHeight));
+                    _forcedPdfBackgroundPage = p;
+                    RenderNotebook();
+                    Board.UpdateLayout();
+                    // Draw only this physical page, not the gaps between note pages.
+                    double top = PageTop(p);
+                    double pageHeight = PageHeightAt(p);
+                    NotebookPage metadata = PageAt(p);
+                    BitmapSource image = RenderPageForExport(p, metadata, 240);
+                    pages.Add(new PdfPageExporter.ExportPage(image, metadata.WidthPoints, metadata.HeightPoints));
                 }
-                var image = new RenderTargetBitmap((int)PageWidth, (int)PageHeight,
-                    96, 96, PixelFormats.Pbgra32);
-                image.Render(visual);
-                pages.Add(image);
             }
+            finally { _forcedPdfBackgroundPage = null; RenderNotebook(); }
             PdfPageExporter.ExportPages(pages, dialog.FileName);
             _viewModel.StatusText = $"Exported {selectedPages.Count} PDF page(s)";
         });
+    }
+
+    private BitmapSource RenderPageForExport(int page, NotebookPage metadata, double targetDpi)
+    {
+        double top = PageTop(page);
+        double pageHeight = PageHeightAt(page);
+
+        // Size the bitmap from the physical PDF page, not from the 920-DIP editor canvas.
+        // Merely changing RenderTargetBitmap's DPI metadata leaves the same number of pixels
+        // and was the reason previous exports looked soft. The target rectangle below really
+        // re-renders WPF text, ink and geometry at print resolution.
+        double idealWidth = metadata.WidthPoints / 72d * targetDpi;
+        double idealHeight = metadata.HeightPoints / 72d * targetDpi;
+        const double maximumSide = 7_200;
+        const double maximumPixels = 28_000_000;
+        double safetyScale = System.Math.Min(1,
+            System.Math.Min(maximumSide / System.Math.Max(1, idealWidth),
+                maximumSide / System.Math.Max(1, idealHeight)));
+        safetyScale = System.Math.Min(safetyScale,
+            System.Math.Sqrt(maximumPixels / System.Math.Max(1, idealWidth * idealHeight)));
+        int pixelWidth = System.Math.Max(1, (int)System.Math.Round(idealWidth * safetyScale));
+        int pixelHeight = System.Math.Max(1, (int)System.Math.Round(idealHeight * safetyScale));
+
+        var visual = new DrawingVisual();
+        using (DrawingContext context = visual.RenderOpen())
+        {
+            var brush = new VisualBrush(Board)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(0, top, PageWidth, pageHeight),
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(0, 0, pixelWidth, pixelHeight),
+                Stretch = Stretch.Fill
+            };
+            context.DrawRectangle(brush, null, new Rect(0, 0, pixelWidth, pixelHeight));
+        }
+
+        var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private IReadOnlyList<int>? PromptForPdfPages(int pageCount)
@@ -844,23 +974,30 @@ public partial class MainWindow : Window
             FileName = $"{SafeFileName(_document.Title)}-page-{page + 1}.png"
         };
         if (dialog.ShowDialog(this) != true) return;
-        Board.UpdateLayout();
-        double top = PageTop(page);
-        var visual = new DrawingVisual();
-        using (DrawingContext context = visual.RenderOpen())
+        _forcedPdfBackgroundPage = page;
+        try
         {
-            var brush = new VisualBrush(Board)
+            RenderNotebook();
+            Board.UpdateLayout();
+            double top = PageTop(page);
+            double pageHeight = PageHeightAt(page);
+            var visual = new DrawingVisual();
+            using (DrawingContext context = visual.RenderOpen())
             {
-                ViewboxUnits = BrushMappingMode.Absolute,
-                Viewbox = new Rect(0, top, PageWidth, PageHeight),
-                ViewportUnits = BrushMappingMode.Absolute,
-                Viewport = new Rect(0, 0, PageWidth, PageHeight), Stretch = Stretch.Fill
-            };
-            context.DrawRectangle(brush, null, new Rect(0, 0, PageWidth, PageHeight));
+                var brush = new VisualBrush(Board)
+                {
+                    ViewboxUnits = BrushMappingMode.Absolute,
+                    Viewbox = new Rect(0, top, PageWidth, pageHeight),
+                    ViewportUnits = BrushMappingMode.Absolute,
+                    Viewport = new Rect(0, 0, PageWidth, pageHeight), Stretch = Stretch.Fill
+                };
+                context.DrawRectangle(brush, null, new Rect(0, 0, PageWidth, pageHeight));
+            }
+            var bitmap = new RenderTargetBitmap((int)PageWidth, (int)System.Math.Round(pageHeight), 144, 144, PixelFormats.Pbgra32);
+            bitmap.Render(visual); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(dialog.FileName); encoder.Save(stream);
         }
-        var bitmap = new RenderTargetBitmap((int)PageWidth, (int)PageHeight, 144, 144, PixelFormats.Pbgra32);
-        bitmap.Render(visual); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(dialog.FileName); encoder.Save(stream);
+        finally { _forcedPdfBackgroundPage = null; RenderNotebook(); }
         _viewModel.StatusText = $"Page {page + 1} exported as PNG";
     }
 
@@ -1012,6 +1149,9 @@ public partial class MainWindow : Window
 
     private void SetTool(ToolMode tool)
     {
+        if (_regionEraseChanged) RecordChange();
+        _regionEraseGesture = false;
+        _regionEraseChanged = false;
         if (_graphEditMode) CloseGraphEditor(false);
         _selectedGraphId = null;
         _tool = tool;
@@ -1037,12 +1177,15 @@ public partial class MainWindow : Window
         {
             ToolMode.Pen or ToolMode.Highlighter => InkCanvasEditingMode.Ink,
             ToolMode.Eraser => InkCanvasEditingMode.EraseByStroke,
+            ToolMode.RegionEraser => InkCanvasEditingMode.EraseByPoint,
             ToolMode.InkSelect => InkCanvasEditingMode.Select,
             _ => InkCanvasEditingMode.None
         };
         _inkSelectionNeedsRearm = false;
+        if (tool == ToolMode.RegionEraser)
+            Board.EraserShape = new EllipseStylusShape(22, 22);
         Board.Cursor = tool is ToolMode.Pen or ToolMode.Highlighter ? Cursors.Pen :
-                       tool is ToolMode.Eraser ? Cursors.Cross :
+                       tool is ToolMode.Eraser or ToolMode.RegionEraser ? Cursors.Cross :
                        tool is ToolMode.Pan ? Cursors.SizeAll : Cursors.Arrow;
         ApplyInkStyle();
         UpdateToolGroupState();
@@ -1053,6 +1196,7 @@ public partial class MainWindow : Window
                 ToolMode.Move => "Move: drag a named point or figure; right-drag empty paper to box-select",
                 ToolMode.Pen => "Pen: left-drag to write; hold right mouse to erase",
                 ToolMode.Highlighter => "Highlighter: left-drag to mark; hold right mouse to erase",
+                ToolMode.RegionEraser => "Region eraser: drag across ink to erase only the touched area",
                 ToolMode.Delete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.ViewDelete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.Triangle => "Triangle: click three vertices (existing points snap)",
@@ -1095,6 +1239,7 @@ public partial class MainWindow : Window
             ToolMode.Pen => ("Pen", "Left-drag to write. Hold the right mouse button to erase complete strokes or geometry."),
             ToolMode.Highlighter => ("Highlighter", "Left-drag to highlight. Hold the right mouse button to erase."),
             ToolMode.Eraser => ("Eraser", "Touch a continuous ink stroke to remove the whole stroke, or drag across geometry to delete objects."),
+            ToolMode.RegionEraser => ("Region eraser", "Drag across handwriting to remove only the touched area. Geometry stays unchanged."),
             ToolMode.InkSelect => ("Select ink", "Drag a selection around handwritten strokes."),
             ToolMode.Point => ("Point", "Select a position to create a point."),
             ToolMode.PointOnObject => ("Point on object", "Select a line, segment, ray, or circle."),
@@ -1173,8 +1318,9 @@ public partial class MainWindow : Window
         SetState(NotePenButton, _tool == ToolMode.Pen);
         SetState(NoteHighlighterButton, _tool == ToolMode.Highlighter);
         SetState(NoteEraserButton, _tool == ToolMode.Eraser);
+        SetState(NoteRegionEraserButton, _tool == ToolMode.RegionEraser);
         SetState(NoteInkSelectButton, _tool == ToolMode.InkSelect);
-        SetState(InkGroupButton, _tool is ToolMode.Pen or ToolMode.Highlighter or ToolMode.Eraser or ToolMode.InkSelect);
+        SetState(InkGroupButton, _tool is ToolMode.Pen or ToolMode.Highlighter or ToolMode.Eraser or ToolMode.RegionEraser or ToolMode.InkSelect);
         SetState(PointGroupButton, _tool is ToolMode.Point or ToolMode.PointOnObject or
             ToolMode.AttachDetach or ToolMode.Midpoint or ToolMode.Intersect);
         SetState(LineGroupButton, _tool is ToolMode.Line or ToolMode.Segment or ToolMode.SegmentLength or
@@ -1278,7 +1424,7 @@ public partial class MainWindow : Window
     private void UpdateInkSelectionHandles()
     {
         if (InkSelectionOverlay is null) return;
-        if (_inkHandleResizing)
+        if (_inkHandleResizing || _inkRotating)
         {
             PositionInkResizeHandles();
             return;
@@ -1287,6 +1433,8 @@ public partial class MainWindow : Window
         InkSelectionOverlay.Children.Clear();
         _inkResizeHandles.Clear();
         _inkSelectionBorder = null;
+        _inkRotationStem = null;
+        _inkRotationHandle = null;
         if (_tool != ToolMode.InkSelect || Board.GetSelectedStrokes().Count == 0)
         {
             SetNativeInkSelectionChromeHidden(false);
@@ -1311,6 +1459,25 @@ public partial class MainWindow : Window
         };
         Panel.SetZIndex(_inkSelectionBorder, 999);
         InkSelectionOverlay.Children.Add(_inkSelectionBorder);
+
+        _inkRotationStem = new System.Windows.Shapes.Line
+        {
+            Stroke = BrushOf("#4F46E5"), StrokeThickness = 1.5,
+            IsHitTestVisible = false
+        };
+        Panel.SetZIndex(_inkRotationStem, 999);
+        InkSelectionOverlay.Children.Add(_inkRotationStem);
+        _inkRotationHandle = new System.Windows.Shapes.Ellipse
+        {
+            Width = 18, Height = 18, Fill = Brushes.White,
+            Stroke = BrushOf("#4F46E5"), StrokeThickness = 2.5,
+            Cursor = Cursors.Hand, ToolTip = "Rotate selection"
+        };
+        _inkRotationHandle.PreviewMouseLeftButtonDown += BeginInkRotation;
+        _inkRotationHandle.PreviewMouseMove += InkRotationHandle_MouseMove;
+        _inkRotationHandle.PreviewMouseLeftButtonUp += InkRotationHandle_MouseLeftButtonUp;
+        Panel.SetZIndex(_inkRotationHandle, 1001);
+        InkSelectionOverlay.Children.Add(_inkRotationHandle);
 
         foreach (InkResizeHandle handleKind in Enum.GetValues<InkResizeHandle>())
         {
@@ -1379,6 +1546,68 @@ public partial class MainWindow : Window
             Canvas.SetLeft(handle, positions[index].X - handle.Width / 2);
             Canvas.SetTop(handle, positions[index].Y - handle.Height / 2);
         }
+        double rotationY = System.Math.Max(10, bounds.Top - 34);
+        if (_inkRotationStem is not null)
+        {
+            _inkRotationStem.X1 = bounds.Left + bounds.Width / 2;
+            _inkRotationStem.Y1 = bounds.Top;
+            _inkRotationStem.X2 = bounds.Left + bounds.Width / 2;
+            _inkRotationStem.Y2 = rotationY + 9;
+        }
+        if (_inkRotationHandle is not null)
+        {
+            Canvas.SetLeft(_inkRotationHandle, bounds.Left + bounds.Width / 2 - _inkRotationHandle.Width / 2);
+            Canvas.SetTop(_inkRotationHandle, rotationY);
+        }
+    }
+
+    private void BeginInkRotation(object sender, MouseButtonEventArgs e)
+    {
+        StrokeCollection selected = Board.GetSelectedStrokes();
+        if (_tool != ToolMode.InkSelect || selected.Count == 0 || sender is not FrameworkElement handle) return;
+        Rect bounds = Board.GetSelectionBounds();
+        _inkRotationCenter = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+        Point pointer = e.GetPosition(Board);
+        _inkRotationLastAngle = System.Math.Atan2(pointer.Y - _inkRotationCenter.Y, pointer.X - _inkRotationCenter.X);
+        _inkRotationStrokes = selected;
+        _inkRotating = true;
+        handle.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void InkRotationHandle_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_inkRotating || _inkRotationStrokes is null || e.LeftButton != MouseButtonState.Pressed) return;
+        Point pointer = e.GetPosition(Board);
+        double angle = System.Math.Atan2(pointer.Y - _inkRotationCenter.Y, pointer.X - _inkRotationCenter.X);
+        double delta = angle - _inkRotationLastAngle;
+        while (delta > System.Math.PI) delta -= 2 * System.Math.PI;
+        while (delta < -System.Math.PI) delta += 2 * System.Math.PI;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+        {
+            double snapped = System.Math.Round(angle / (System.Math.PI / 12)) * (System.Math.PI / 12);
+            delta = snapped - _inkRotationLastAngle;
+            angle = snapped;
+        }
+        if (System.Math.Abs(delta) < 0.0002) return;
+        var transform = Matrix.Identity;
+        transform.RotateAt(delta * 180 / System.Math.PI, _inkRotationCenter.X, _inkRotationCenter.Y);
+        foreach (Stroke stroke in _inkRotationStrokes) stroke.Transform(transform, true);
+        _inkRotationLastAngle = angle;
+        Board.Select(_inkRotationStrokes);
+        PositionInkResizeHandles();
+        e.Handled = true;
+    }
+
+    private void InkRotationHandle_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_inkRotating) return;
+        if (sender is UIElement element && element.IsMouseCaptured) element.ReleaseMouseCapture();
+        _inkRotating = false;
+        _inkRotationStrokes = null;
+        UpdateInkSelectionHandles();
+        RecordChange();
+        e.Handled = true;
     }
 
     private void SetNativeInkSelectionChromeHidden(bool hidden)
@@ -1518,6 +1747,7 @@ public partial class MainWindow : Window
         {
             ToolMode.Highlighter => ToolMode.Highlighter,
             ToolMode.Eraser => ToolMode.Eraser,
+            ToolMode.RegionEraser => ToolMode.RegionEraser,
             ToolMode.InkSelect => ToolMode.InkSelect,
             _ => ToolMode.Pen
         }, 27);
@@ -1531,9 +1761,13 @@ public partial class MainWindow : Window
     private int PageIndexForY(double y)
     {
         if (_document is null) return 0;
-        double span = PageHeight + PageGap;
-        return System.Math.Clamp((int)System.Math.Floor(System.Math.Max(0, y) / span),
-            0, _document.PageCount - 1);
+        y = System.Math.Max(0, y);
+        for (int page = 0; page < _document.PageCount; page++)
+        {
+            double bottom = PageTop(page) + PageHeightAt(page);
+            if (y <= bottom + PageGap / 2 || page == _document.PageCount - 1) return page;
+        }
+        return _document.PageCount - 1;
     }
 
     private int CurrentPageIndex()
@@ -1570,11 +1804,7 @@ public partial class MainWindow : Window
         var imageIds = _document.ImageWidgets
             .Where(widget => pagePredicate(PageIndexForY(widget.Y + widget.Height / 2)))
             .Select(widget => widget.Id).ToList();
-        var strokes = Board.Strokes.Where(stroke =>
-        {
-            Rect bounds = stroke.GetBounds();
-            return pagePredicate(PageIndexForY(bounds.Top + bounds.Height / 2));
-        }).ToList();
+        var strokes = Board.Strokes.Where(stroke => pagePredicate(StrokePageIndex(stroke))).ToList();
         return new(pointIds, itemIds, graphIds, threeDIds, statisticsIds, textIds, imageIds, strokes);
     }
 
@@ -1701,11 +1931,18 @@ public partial class MainWindow : Window
         if (_document is null || _document.PageCount >= MaximumPages) return;
         int current = CurrentPageIndex();
         int insertAt = current + 1;
-        double span = PageHeight + PageGap;
         _autoPageAppendArmed = false;
         var laterContent = CapturePageContent(page => page >= insertAt);
-        TranslatePageContent(laterContent, span);
+        NotebookPage template = PageAt(current);
+        var newPage = template.Copy();
+        newPage.Id = Guid.NewGuid();
+        newPage.BackgroundAssetKey = null;
+        newPage.BackgroundSourceName = null;
+        newPage.BackgroundSourcePage = null;
+        _document.Pages.Insert(insertAt, newPage);
         _document.PageCount++;
+        double span = PageHeightAt(insertAt) + PageGap;
+        TranslatePageContent(laterContent, span);
         RenderNotebook();
         RecordChange();
         ScrollToPage(insertAt);
@@ -1723,15 +1960,15 @@ public partial class MainWindow : Window
         }
 
         int insertAt = sourcePage + 1;
-        double span = PageHeight + PageGap;
+        double span = PageHeightAt(sourcePage) + PageGap;
         var source = CapturePageContent(page => page == sourcePage);
         long additionalAssetBytes = source.ImageIds
             .Select(id => _document.ImageWidgets.FirstOrDefault(value => value.Id == id)?.AssetKey)
             .Where(key => key is not null && _embeddedAssets.ContainsKey(key))
             .Sum(key => _embeddedAssets[key!].LongLength);
-        if (_embeddedAssets.Values.Sum(value => value.LongLength) + additionalAssetBytes > 100_000_000)
+        if (_embeddedAssets.Values.Sum(value => value.LongLength) + additionalAssetBytes > MaximumNotebookAssetBytes)
         {
-            _viewModel.StatusText = "Cannot duplicate page: embedded assets would exceed 100 MB";
+            _viewModel.StatusText = "Cannot duplicate page: embedded assets would exceed 500 MB";
             return;
         }
         var sourcePoints = _document.Points
@@ -1746,6 +1983,9 @@ public partial class MainWindow : Window
         _autoPageAppendArmed = false;
         var later = CapturePageContent(page => page >= insertAt);
         TranslatePageContent(later, span);
+        var duplicatedPage = PageAt(sourcePage).Copy();
+        duplicatedPage.Id = Guid.NewGuid();
+        _document.Pages.Insert(insertAt, duplicatedPage);
         _document.PageCount++;
 
         var pointMap = sourcePoints.ToDictionary(point => point.Id, _ => Guid.NewGuid());
@@ -1836,6 +2076,9 @@ public partial class MainWindow : Window
             {
                 var copy = stroke.Clone();
                 copy.Transform(new Matrix(1, 0, 0, 1, 0, span), true);
+                if (copy.ContainsPropertyData(StrokePageIdProperty))
+                    copy.RemovePropertyData(StrokePageIdProperty);
+                AssignStrokePage(copy, insertAt);
                 Board.Strokes.Add(copy);
             }
         }
@@ -1875,6 +2118,7 @@ public partial class MainWindow : Window
             return;
         }
         int page = CurrentPageIndex();
+        double removedSpan = PageHeightAt(page) + PageGap;
         var answer = MessageBox.Show(this,
             $"Delete page {page + 1} and every ink stroke or construction on it?\n\nDependent objects connected to deleted points will also be removed.",
             "Delete page", MessageBoxButton.YesNo, MessageBoxImage.Warning,
@@ -1883,6 +2127,7 @@ public partial class MainWindow : Window
 
         _autoPageAppendArmed = false;
         var pageContent = CapturePageContent(candidate => candidate == page);
+        var laterContent = CapturePageContent(candidate => candidate > page);
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
         try
         {
@@ -1909,9 +2154,14 @@ public partial class MainWindow : Window
         _document.Geometry.RemoveAll(item => item.PointIds.Count == 0 &&
             PageIndexForY((item.Y1 + item.Y2) / 2) == page);
 
-        var laterContent = CapturePageContent(candidate => candidate > page);
-        TranslatePageContent(laterContent, -(PageHeight + PageGap));
+        string? backgroundKey = PageAt(page).BackgroundAssetKey;
+        _document.Pages.RemoveAt(page);
+        TranslatePageContent(laterContent, -removedSpan);
         _document.PageCount--;
+        if (!string.IsNullOrWhiteSpace(backgroundKey) &&
+            !_document.Pages.Any(value => string.Equals(value.BackgroundAssetKey, backgroundKey, StringComparison.OrdinalIgnoreCase)) &&
+            !_document.ImageWidgets.Any(value => string.Equals(value.AssetKey, backgroundKey, StringComparison.OrdinalIgnoreCase)))
+            _embeddedAssets.Remove(backgroundKey);
         ClearGeometrySelection();
         RenderNotebook();
         RecordChange();
@@ -1942,10 +2192,14 @@ public partial class MainWindow : Window
 
         var currentContent = CapturePageContent(page => page == current);
         var targetContent = CapturePageContent(page => page == target);
-        double delta = direction * (PageHeight + PageGap);
+        double currentSpan = PageHeightAt(current) + PageGap;
+        double targetSpan = PageHeightAt(target) + PageGap;
+        double currentDelta = direction > 0 ? targetSpan : -targetSpan;
+        double targetDelta = direction > 0 ? -currentSpan : currentSpan;
         _autoPageAppendArmed = false;
-        TranslatePageContent(currentContent, delta);
-        TranslatePageContent(targetContent, -delta);
+        TranslatePageContent(currentContent, currentDelta);
+        TranslatePageContent(targetContent, targetDelta);
+        (_document.Pages[current], _document.Pages[target]) = (_document.Pages[target], _document.Pages[current]);
         ClearGeometrySelection();
         RenderNotebook();
         RecordChange();
@@ -1957,7 +2211,9 @@ public partial class MainWindow : Window
     {
         if (_document is null || sender is not FrameworkElement { Tag: string name } ||
             !Enum.TryParse<PaperStyle>(name, out var style)) return;
+        int page = CurrentPageIndex();
         _document.PaperStyle = style;
+        PageAt(page).PaperStyle = style;
         _document.PaperStyleVersion = 3;
         _document.ShowGrid = style != PaperStyle.Plain;
         if (style == PaperStyle.Dark && _penColor == Color.FromRgb(31, 41, 55))
@@ -2115,7 +2371,8 @@ public partial class MainWindow : Window
     {
         double width = BoardScroller.ViewportWidth > 0 ? BoardScroller.ViewportWidth : ActualWidth - 300;
         double height = BoardScroller.ViewportHeight > 0 ? BoardScroller.ViewportHeight : ActualHeight - 160;
-        SetZoom(System.Math.Min((width - 84) / PageWidth, (height - 72) / PageHeight));
+        int page = CurrentPageIndex();
+        SetZoom(System.Math.Min((width - 84) / PageWidth, (height - 72) / PageHeightAt(page)));
         ScrollToPage(CurrentPageIndex());
     }
 
@@ -2244,7 +2501,20 @@ public partial class MainWindow : Window
         if (System.Math.Abs(e.ViewportWidthChange) > 0.01) UpdateBoardScrollExtent();
         if (_zoomGestureActive) return;
         if (_restoring || _document is null || e.ViewportHeight <= 0) return;
-        RefreshPageList(CurrentPageIndex());
+        int visiblePage = CurrentPageIndex();
+        RefreshPageList(visiblePage);
+        if (_forcedPdfBackgroundPage is null && !_pdfViewportRefreshPending &&
+            System.Math.Abs(visiblePage - _pdfBackgroundWindowCenter) > 1 &&
+            _document.Pages.Any(page => page.HasPdfBackground))
+        {
+            _pdfViewportRefreshPending = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                _pdfViewportRefreshPending = false;
+                if (_document is not null && _forcedPdfBackgroundPage is null)
+                    RenderNotebook();
+            });
+        }
         double previousOffset = _lastBoardVerticalOffset;
         _lastBoardVerticalOffset = e.VerticalOffset;
         double distanceFromEnd = e.ExtentHeight - e.ViewportHeight - e.VerticalOffset;
@@ -2259,6 +2529,13 @@ public partial class MainWindow : Window
         if (!_autoPageAppendArmed || !movedDown || distanceFromEnd >= 90) return;
         if (_document.PageCount >= MaximumPages) return;
         _autoPageAppendArmed = false;
+        NotebookPage template = PageAt(_document.PageCount - 1);
+        var page = template.Copy();
+        page.Id = Guid.NewGuid();
+        page.BackgroundAssetKey = null;
+        page.BackgroundSourceName = null;
+        page.BackgroundSourcePage = null;
+        _document.Pages.Add(page);
         _document.PageCount++;
         RenderNotebook();
         RecordChange();

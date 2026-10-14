@@ -85,6 +85,23 @@ GeoGebra code or branding. Degenerate constructions are rejected without corrupt
 - Export all PDF pages or enter a selection such as `1,3-5`; paste clipboard text/images with
   `Ctrl+V`, and remove selected objects with either Delete or Backspace.
 
+### Ink and PDF annotation (Phase 6)
+
+- Import all or selected pages from a PDF as protected notebook backgrounds. Source page order,
+  portrait/landscape proportions and physical PDF dimensions are retained inside `.mathnote`;
+  reopening does not require the original PDF.
+- Annotate imported pages with pen, highlighter, text, images, LaTeX equations and geometry, then
+  export mixed A4/A5/custom/PDF-sized pages back to a correctly sized multi-page PDF.
+- Use separate whole-stroke and region erasers. Ink selection supports proportional corner resize,
+  one-axis side resize, rotation, recolouring, highlight removal, Delete/Backspace and actions over
+  strokes belonging to different pages.
+- Convert confidently recognized pen selections into editable line segments, circles, triangles or
+  rectangles only after confirmation; Undo restores the original ink.
+- Insert an equation with live LaTeX validation/preview, templates, colour and display-size controls.
+  Equation boxes remain movable, resizable, lockable, selectable and editable after reopening.
+- Configure the current page, following pages or the whole notebook as A4, A5 or an exact custom
+  portrait/landscape size. Existing content scales down proportionally if a shorter page would clip it.
+
 ## Run from source on Windows
 
 Requirements: Windows 10/11, .NET 10 SDK. For Visual Studio, install the .NET Desktop Development workload.
@@ -99,7 +116,7 @@ dotnet run --project src/MathNote.Desktop/MathNote.Desktop.csproj
 The **Windows build** workflow checks release compilation and tests, then uploads both
 **MathNote-win-x64** (portable ZIP) and **MathNote-Setup** (Windows installer). Extract the complete
 portable ZIP before running `MathNote.exe`; it is self-contained and does not require the .NET SDK.
-Pushing a semantic-version tag such as `v0.6.1` also creates a GitHub Release and attaches both downloads automatically.
+Pushing a semantic-version tag such as `v0.7.0` also creates a GitHub Release and attaches both downloads automatically.
 
 For local packaging:
 
@@ -124,18 +141,18 @@ There is no backend, account or CDN. Export a `.mathnote` file to back up or mov
 |---|---|
 | `MathNote.Domain` | Notebook pages, named points, dynamic figure models |
 | `MathNote.Application` | Note repository contract and note lifecycle |
-| `MathNote.Ink` | Windows Ink ISF serialization |
+| `MathNote.Ink` | Windows Ink ISF serialization and opt-in shape recognition |
 | `MathNote.Math` | Safe real function expression evaluator |
 | `MathNote.Infrastructure` | Local SQLite, ZIP packages and backups |
-| `MathNote.Pdf` | Paginated standalone PDF writer |
+| `MathNote.Pdf` | Native offline PDF import and mixed-size paginated PDF export |
 | `MathNote.Desktop` | WPF notebook and dynamic figure interactions |
 
 Read [Notebook interaction guide](docs/NOTEBOOK_V2.md) and [architecture](docs/ARCHITECTURE.md).
 
 ## Known limitations
 
-- The drawing system uses a continuous global ink coordinate space with A4-like page separators;
-  page reordering is refused when an ink stroke or object ambiguously crosses page bounds.
+- The drawing system uses one continuous global ink coordinate space; stable page IDs are embedded
+  into new strokes, while page reordering still refuses genuinely boundary-crossing objects.
 - This is a focused native notebook mathematics engine, not a full GeoGebra clone. The 3D
   renderer is intentionally wireframe and currently supports line-plane intersection and
   point-plane distance rather than a general solid modeller.

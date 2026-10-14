@@ -10,8 +10,8 @@ namespace MathNote.Infrastructure;
 /// <summary>Offline packages + small searchable SQLite metadata index. No network calls.</summary>
 public sealed class LocalNoteStore : INoteStore
 {
-    private const long MaximumAssetBytes = 25_000_000;
-    private const long MaximumTotalAssetBytes = 100_000_000;
+    private const long MaximumAssetBytes = 50_000_000;
+    private const long MaximumTotalAssetBytes = 500_000_000;
     private readonly string _notesDirectory;
     private readonly string _backupDirectory;
     private readonly string _databasePath;
@@ -108,6 +108,7 @@ public sealed class LocalNoteStore : INoteStore
         document.Geometry ??= new List<GeometryItem>();
         document.TextWidgets ??= new List<TextWidget>();
         document.ImageWidgets ??= new List<ImageWidget>();
+        document.Pages ??= new List<NotebookPage>();
         foreach (var point in document.Points) point.Parents ??= new List<Guid>();
         foreach (var item in document.Geometry) item.PointIds ??= new List<Guid>();
         GeometryDocumentIntegrity.ValidateOrThrow(document);
@@ -123,7 +124,7 @@ public sealed class LocalNoteStore : INoteStore
                 throw new InvalidDataException("Invalid or oversized embedded asset.");
             totalAssetBytes += entry.Length;
             if (totalAssetBytes > MaximumTotalAssetBytes)
-                throw new InvalidDataException("Embedded assets exceed 100 MB.");
+                throw new InvalidDataException("Embedded assets exceed 500 MB.");
             await using var assetStream = entry.Open();
             using var assetBytes = new MemoryStream();
             await assetStream.CopyToAsync(assetBytes, cancellationToken);
@@ -131,6 +132,9 @@ public sealed class LocalNoteStore : INoteStore
         }
         if (document.ImageWidgets.Any(value => !assets.ContainsKey(value.AssetKey)))
             throw new InvalidDataException("A notebook image references a missing embedded asset.");
+        if (document.Pages.Any(value => value.HasPdfBackground &&
+            !assets.ContainsKey(value.BackgroundAssetKey!)))
+            throw new InvalidDataException("A notebook page references a missing PDF background asset.");
         return new NotePackage(document, bytes.ToArray(), assets);
     }
 
@@ -145,6 +149,9 @@ public sealed class LocalNoteStore : INoteStore
             throw new InvalidDataException("Embedded assets are invalid or exceed package limits.");
         if (package.Document.ImageWidgets.Any(value => !assets.ContainsKey(value.AssetKey)))
             throw new InvalidDataException("A notebook image references a missing embedded asset.");
+        if ((package.Document.Pages ?? new List<NotebookPage>()).Any(value => value.HasPdfBackground &&
+            !assets.ContainsKey(value.BackgroundAssetKey!)))
+            throw new InvalidDataException("A notebook page references a missing PDF background asset.");
         GeometryDocumentIntegrity.ValidateOrThrow(package.Document);
         await _writeGate.WaitAsync(cancellationToken);
         try
