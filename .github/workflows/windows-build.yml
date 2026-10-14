@@ -64,9 +64,30 @@ jobs:
           if (-not $setup) {
             throw 'Setup executable was not generated.'
           }
-          gh release create $env:GITHUB_REF_NAME `
-            artifacts/MathNote-win-x64.zip `
-            $setup.FullName `
-            --verify-tag `
-            --generate-notes `
-            --title "MathNote $env:GITHUB_REF_NAME"
+          gh release view $env:GITHUB_REF_NAME --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME `
+              artifacts/MathNote-win-x64.zip `
+              $setup.FullName `
+              --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Updating release assets failed.'
+            }
+
+            gh release edit $env:GITHUB_REF_NAME `
+              --title "MathNote $env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Updating release metadata failed.'
+            }
+          }
+          else {
+            gh release create $env:GITHUB_REF_NAME `
+              artifacts/MathNote-win-x64.zip `
+              $setup.FullName `
+              --verify-tag `
+              --generate-notes `
+              --title "MathNote $env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Creating GitHub release failed.'
+            }
+          }

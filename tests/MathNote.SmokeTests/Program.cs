@@ -444,6 +444,7 @@ var pressureCanvasThread = new Thread(() =>
             Background = System.Windows.Media.Brushes.White,
             EditingMode = System.Windows.Controls.InkCanvasEditingMode.Ink
         };
+        eraserCanvas.ConfigurePressure(true, InkPressureProfile.Balanced);
         var eraserWindow = new Window
         {
             Width = 300, Height = 210,
@@ -467,8 +468,29 @@ var pressureCanvasThread = new Thread(() =>
         {
             new StylusPoint(30, 50), new StylusPoint(120, 50)
         }));
-        SendWintab(70, 50, true, true);
         SendWintab(70, 50, false, true);
+        if (eraserCanvas.EditingMode != System.Windows.Controls.InkCanvasEditingMode.EraseByStroke ||
+            !eraserCanvas.IsDirectEraserInputActive)
+            throw new Exception("Wintab did not arm erasing while the pen was hovering.");
+        SendWintab(70, 50, true, true);
+        if (eraserCanvas.EditingMode != System.Windows.Controls.InkCanvasEditingMode.EraseByStroke ||
+            !eraserCanvas.IsDirectEraserInputActive)
+            throw new Exception("Wintab erasing left WPF's ink renderer active.");
+        eraserCanvas.Strokes.Add(new Stroke(new StylusPointCollection
+        {
+            new StylusPoint(30, 80), new StylusPoint(120, 80)
+        }));
+        SendWintab(70, 80, true, false);
+        if (eraserCanvas.Strokes.Count != 0)
+            throw new Exception("A flickering Wintab eraser flag created an ink fragment.");
+        SendWintab(70, 50, false, true);
+        if (eraserCanvas.EditingMode != System.Windows.Controls.InkCanvasEditingMode.EraseByStroke ||
+            !eraserCanvas.IsDirectEraserInputActive)
+            throw new Exception("A hovering eraser was disarmed immediately after pointer-up.");
+        SendWintab(70, 50, false, false);
+        if (eraserCanvas.EditingMode != System.Windows.Controls.InkCanvasEditingMode.Ink ||
+            eraserCanvas.IsDirectEraserInputActive)
+            throw new Exception("Wintab erasing did not restore the Pen editing state.");
         if (eraserCanvas.Strokes.Count != 0)
             throw new Exception("A Wintab pen-side eraser wrote instead of deleting ink.");
         SendWintab(35, 65, true, false);
@@ -477,11 +499,36 @@ var pressureCanvasThread = new Thread(() =>
         if (eraserCanvas.Strokes.Count != 1 ||
             eraserCanvas.Strokes[0].StylusPoints.Count < 2)
             throw new Exception("Wintab writing did not resume after the pen eraser.");
+        var highlightAttributes = eraserCanvas.DefaultDrawingAttributes.Clone();
+        highlightAttributes.IsHighlighter = true;
+        highlightAttributes.Width = 16;
+        highlightAttributes.Height = 16;
+        eraserCanvas.DefaultDrawingAttributes = highlightAttributes;
+        SendWintab(35, 100, true, false);
+        SendWintab(55, 100, true, true);
+        if (eraserCanvas.Strokes.Any(stroke => stroke.DrawingAttributes.IsHighlighter))
+            throw new Exception("A delayed eraser flag left a highlighter preview fragment.");
+        SendWintab(55, 100, false, true);
         eraserCanvas.EditingMode = System.Windows.Controls.InkCanvasEditingMode.EraseByStroke;
         SendWintab(70, 65, true, false);
         SendWintab(70, 65, false, false);
         if (eraserCanvas.Strokes.Count != 0)
             throw new Exception("Wintab packets ignored the selected Eraser tool.");
+        eraserCanvas.ConfigurePressure(false, InkPressureProfile.Balanced);
+        eraserCanvas.EditingMode = System.Windows.Controls.InkCanvasEditingMode.Ink;
+        eraserCanvas.Strokes.Add(new Stroke(new StylusPointCollection
+        {
+            new StylusPoint(30, 120), new StylusPoint(120, 120)
+        }));
+        SendWintab(70, 120, true, true);
+        if (eraserCanvas.Strokes.Count != 1 || eraserCanvas.UsesDirectPenPipeline ||
+            eraserCanvas.EditingMode != System.Windows.Controls.InkCanvasEditingMode.EraseByStroke ||
+            !eraserCanvas.IsDirectEraserInputActive)
+            throw new Exception("Pressure-disabled highlighter did not delegate erasing to WPF.");
+        SendWintab(70, 120, false, false);
+        if (eraserCanvas.EditingMode != System.Windows.Controls.InkCanvasEditingMode.Ink ||
+            eraserCanvas.IsDirectEraserInputActive)
+            throw new Exception("Highlighter did not return from its WPF eraser mode.");
         eraserWindow.Close();
 
         var scrolledCanvas = new PressureAwareInkCanvas

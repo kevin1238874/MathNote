@@ -44,6 +44,8 @@ public sealed class PressureAwareInkCanvas : InkCanvas
     private bool _wintabDrawing;
     private bool _wintabErasing;
     private bool _legacyStylusEraser;
+    private bool _directEraserActive;
+    private InkCanvasEditingMode? _editingModeBeforeDirectErase;
     private bool _pressureEnabled;
     private InkPressureProfile _pressureProfile = InkPressureProfile.Balanced;
     private StylusPoint? _lastNativePoint;
@@ -61,6 +63,8 @@ public sealed class PressureAwareInkCanvas : InkCanvas
 
     public bool IsWintabPressureAvailable => _wintab is not null;
     public int WintabPressureLevels => _wintab?.PressureLevels ?? 0;
+    public bool IsDirectEraserInputActive => _directEraserActive;
+    public bool UsesDirectPenPipeline => _pressureEnabled;
     public long LastDirectPenInputAt { get; private set; }
 
     public PressureAwareInkCanvas()
@@ -83,6 +87,12 @@ public sealed class PressureAwareInkCanvas : InkCanvas
 
     public void ConfigurePressure(bool enabled, InkPressureProfile profile)
     {
+        if (_pressureEnabled && !enabled)
+        {
+            FinishNativeStroke();
+            _legacyStylusEraser = false;
+            EndDirectEraserInput();
+        }
         _pressureEnabled = enabled;
         _pressureProfile = profile;
         _pressurePlugIn.Configure(enabled, profile);
@@ -107,6 +117,7 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         _source = null;
         _legacyStylusEraser = false;
         FinishNativeStroke();
+        EndDirectEraserInput();
     }
 
     private IntPtr WindowHook(
@@ -135,6 +146,12 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             NativeWindowsPen.WmPointerUp or NativeWindowsPen.WmPointerCaptureChanged))
             return IntPtr.Zero;
 
+        if (!_pressureEnabled)
+        {
+            HandleWpfOnlyPointerEraser(message, wParam);
+            return IntPtr.Zero;
+        }
+
         LastDirectPenInputAt = Environment.TickCount64;
 
         uint pointerId = NativeWindowsPen.PointerId(wParam);
@@ -152,7 +169,23 @@ public sealed class PressureAwareInkCanvas : InkCanvas
                 pointerId, includeHistory: message == NativeWindowsPen.WmPointerUpdate);
             if (samples.Count == 0) return IntPtr.Zero;
             samples = ApplyPreferredPressure(samples);
-            bool pointerEraser = samples.Any(sample => sample.IsEraser) || IsEraseMode();
+            bool packetReportsEraser = samples.Any(sample => sample.IsEraser);
+            bool explicitEraseMode = IsExplicitEraseMode();
+            bool pointerEraser = packetReportsEraser ||
+                _directEraserActive || explicitEraseMode;
+            bool hasContact = samples.Any(sample => sample.InContact);
+
+            // Arm the eraser while it is still hovering. Highlighter previews
+            // are wide enough that even one WPF-rendered contact packet is
+            // noticeable, so waiting for pointer-down is too late.
+            if (!hasContact && _nativePointerId is null)
+            {
+                if (packetReportsEraser || explicitEraseMode)
+                    BeginDirectEraserInput();
+                else if (!_wintabErasing)
+                    EndDirectEraserInput();
+                return IntPtr.Zero;
+            }
 
             // Wintab can arrive just before WM_POINTER on the same physical
             // contact. Do not blindly suppress the pointer packet: it carries
@@ -162,7 +195,8 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             {
                 if (pointerEraser)
                 {
-                    if (_wintabDrawing) FinishWintabStroke();
+                    if (_wintabDrawing) CancelNativeInkStrokeForEraser();
+                    BeginDirectEraserInput();
                     _wintabErasing = true;
                     EraseNativeSamples(samples);
                 }
@@ -179,7 +213,10 @@ public sealed class PressureAwareInkCanvas : InkCanvas
                 _nativePointerId = pointerId;
                 _nativeErasing = erase;
                 if (erase)
+                {
+                    BeginDirectEraserInput();
                     EraseNativeSamples(samples);
+                }
                 else
                     BeginNativeStroke(samples);
                 handled = true;
@@ -187,21 +224,23 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             }
 
             if (_nativePointerId != pointerId) return IntPtr.Zero;
-            bool eraseNow = pointerEraser;
+            // Once a contact has been identified as an eraser, keep it an
+            // eraser until pointer-up. Several tablet drivers intermittently
+            // omit the eraser flag from individual update packets; switching
+            // back to ink for one such packet leaves a short ink fragment.
+            bool eraseNow = pointerEraser || _nativeErasing;
             if (eraseNow && !_nativeErasing)
             {
-                FinishNativeStroke();
+                CancelNativeInkStrokeForEraser();
                 _nativePointerId = pointerId;
                 _nativeErasing = true;
-            }
-            else if (!eraseNow && _nativeErasing &&
-                     message != NativeWindowsPen.WmPointerUp)
-            {
-                _nativeErasing = false;
-                BeginNativeStroke(samples);
+                BeginDirectEraserInput();
             }
             if (_nativeErasing)
+            {
+                BeginDirectEraserInput();
                 EraseNativeSamples(samples);
+            }
             else
                 AppendNativeSamples(samples, beginsStroke: false, endsStroke: false);
             handled = true;
@@ -211,7 +250,9 @@ public sealed class PressureAwareInkCanvas : InkCanvas
                     NativePressureChanged?.Invoke(this, new NativePenPressureEventArgs(
                         _lastNativeRawPressure, _lastNativeMappedPressure,
                         _lastPressureSource, false, true));
+                bool keepEraserArmed = packetReportsEraser || explicitEraseMode;
                 FinishNativeStroke();
+                if (keepEraserArmed) BeginDirectEraserInput();
             }
         }
         catch (InvalidOperationException)
@@ -227,6 +268,12 @@ public sealed class PressureAwareInkCanvas : InkCanvas
 
     private void HandleWintabSample(WintabPenSample sample)
     {
+        if (!_pressureEnabled)
+        {
+            HandleWpfOnlyWintabEraser(sample);
+            return;
+        }
+
         // When WM_POINTER is available it owns the stroke and merely borrows the
         // cached Wintab pressure. Mouse-emulating drivers have no pointer id, so
         // their Wintab packets must create the stroke themselves.
@@ -235,6 +282,8 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         if (!sample.InContact)
         {
             if (_wintabDrawing || _wintabErasing) FinishWintabStroke();
+            if (sample.IsEraser || IsExplicitEraseMode()) BeginDirectEraserInput();
+            else EndDirectEraserInput();
             return;
         }
 
@@ -255,13 +304,17 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             return;
         }
 
-        bool erase = sample.IsEraser || IsEraseMode() ||
+        // Wintab cursor flags can flicker in exactly the same way as
+        // WM_POINTER flags. Latch erasing for the lifetime of the contact.
+        bool erase = _wintabErasing || _directEraserActive ||
+            sample.IsEraser || IsExplicitEraseMode() ||
             _legacyStylusEraser ||
             Stylus.CurrentStylusDevice?.Inverted == true ||
             Mouse.RightButton == MouseButtonState.Pressed;
         if (erase)
         {
-            if (_wintabDrawing) FinishWintabStroke();
+            if (_wintabDrawing) CancelNativeInkStrokeForEraser();
+            BeginDirectEraserInput();
             _wintabErasing = true;
             EraseNativeSamples([nativeSample]);
             return;
@@ -293,9 +346,58 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         FinishNativeStroke();
     }
 
+    private void HandleWpfOnlyWintabEraser(WintabPenSample sample)
+    {
+        bool erase = sample.IsEraser || _directEraserActive || IsExplicitEraseMode();
+        if (sample.InContact)
+        {
+            if (erase) BeginDirectEraserInput();
+            else EndDirectEraserInput();
+            return;
+        }
+
+        if (sample.IsEraser || IsExplicitEraseMode()) BeginDirectEraserInput();
+        else EndDirectEraserInput();
+    }
+
+    private void HandleWpfOnlyPointerEraser(int message, IntPtr wParam)
+    {
+        if (message == NativeWindowsPen.WmPointerCaptureChanged)
+        {
+            EndDirectEraserInput();
+            return;
+        }
+
+        try
+        {
+            uint pointerId = NativeWindowsPen.PointerId(wParam);
+            IReadOnlyList<NativePenSample> samples = NativeWindowsPen.GetSamples(
+                pointerId, includeHistory: message == NativeWindowsPen.WmPointerUpdate);
+            if (samples.Count == 0) return;
+            bool packetReportsEraser = samples.Any(sample => sample.IsEraser);
+            bool hasContact = samples.Any(sample => sample.InContact);
+            bool erase = packetReportsEraser || _directEraserActive || IsExplicitEraseMode();
+
+            if (hasContact && erase)
+                BeginDirectEraserInput();
+            else if (!hasContact && (packetReportsEraser || IsExplicitEraseMode()))
+                BeginDirectEraserInput();
+            else if (!hasContact || message == NativeWindowsPen.WmPointerUp)
+                EndDirectEraserInput();
+        }
+        catch (ArgumentException)
+        {
+            EndDirectEraserInput();
+        }
+        catch (InvalidOperationException)
+        {
+            EndDirectEraserInput();
+        }
+    }
+
     private bool IsWintabMousePromotion() =>
-        _wintab is not null &&
-        (_wintabDrawing || _wintabErasing ||
+        _pressureEnabled && _wintab is not null &&
+        (_wintabDrawing ||
          Environment.TickCount64 - _lastWintabContactAt <= 180);
 
     private bool IsEraseMode() =>
@@ -304,58 +406,103 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         EditingMode is InkCanvasEditingMode.EraseByStroke or
             InkCanvasEditingMode.EraseByPoint;
 
-    private void EraseLegacyStylusAt(Point location)
-    {
-        if (!ContainsPoint(location)) return;
-        if (_wintabDrawing) FinishWintabStroke();
-        _wintabErasing = true;
-        StrokeCollection hits = Strokes.HitTest(location, 12);
-        bool erased = hits.Count > 0;
-        if (erased) Strokes.Remove(hits);
-        NativeEraserInput?.Invoke(this, new NativePenEraserEventArgs(location, erased));
-    }
+    private bool IsExplicitEraseMode() =>
+        _editingModeBeforeDirectErase is null && IsEraseMode();
 
     protected override void OnPreviewStylusDown(StylusDownEventArgs e)
     {
+        if (!_pressureEnabled)
+        {
+            base.OnPreviewStylusDown(e);
+            return;
+        }
         _legacyStylusEraser |= e.StylusDevice.Inverted || IsEraseMode();
-        if (_legacyStylusEraser) EraseLegacyStylusAt(e.GetPosition(this));
+        if (_legacyStylusEraser || _directEraserActive) BeginDirectEraserInput();
         base.OnPreviewStylusDown(e);
     }
 
     protected override void OnPreviewStylusMove(StylusEventArgs e)
     {
+        if (!_pressureEnabled)
+        {
+            base.OnPreviewStylusMove(e);
+            return;
+        }
         _legacyStylusEraser = e.StylusDevice.Inverted || IsEraseMode() ||
             _legacyStylusEraser;
-        if (_legacyStylusEraser) EraseLegacyStylusAt(e.GetPosition(this));
+        if (_legacyStylusEraser || _directEraserActive) BeginDirectEraserInput();
         base.OnPreviewStylusMove(e);
     }
 
     protected override void OnPreviewStylusUp(StylusEventArgs e)
     {
-        if (_legacyStylusEraser || e.StylusDevice.Inverted || IsEraseMode())
-            EraseLegacyStylusAt(e.GetPosition(this));
+        if (!_pressureEnabled)
+        {
+            base.OnPreviewStylusUp(e);
+            return;
+        }
+        bool erasing = _legacyStylusEraser || _directEraserActive ||
+            e.StylusDevice.Inverted || IsEraseMode();
+        if (erasing) BeginDirectEraserInput();
         base.OnPreviewStylusUp(e);
         _legacyStylusEraser = false;
         _wintabErasing = false;
+        EndDirectEraserInput();
     }
 
     protected override void OnPreviewStylusButtonDown(StylusButtonEventArgs e)
     {
+        if (!_pressureEnabled)
+        {
+            base.OnPreviewStylusButtonDown(e);
+            return;
+        }
         string name = e.StylusButton.Name ?? string.Empty;
         if (name.Contains("barrel", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("secondary", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("eraser", StringComparison.OrdinalIgnoreCase))
         {
             _legacyStylusEraser = true;
-            EraseLegacyStylusAt(e.GetPosition(this));
+            BeginDirectEraserInput();
         }
         base.OnPreviewStylusButtonDown(e);
     }
 
     protected override void OnPreviewStylusButtonUp(StylusButtonEventArgs e)
     {
+        if (!_pressureEnabled)
+        {
+            base.OnPreviewStylusButtonUp(e);
+            return;
+        }
         base.OnPreviewStylusButtonUp(e);
         _legacyStylusEraser = e.StylusDevice.Inverted;
+        if (!_legacyStylusEraser && !_nativeErasing && !_wintabErasing)
+            EndDirectEraserInput();
+    }
+
+    private void BeginDirectEraserInput()
+    {
+        if (_directEraserActive) return;
+        _directEraserActive = true;
+
+        // v0.6.1 delegated erasing to InkCanvas. Keep that stable path: native
+        // input only identifies the eraser early, then WPF performs the erase.
+        if (EditingMode == InkCanvasEditingMode.Ink)
+        {
+            _editingModeBeforeDirectErase = EditingMode;
+            EditingMode = InkCanvasEditingMode.EraseByStroke;
+        }
+    }
+
+    private void EndDirectEraserInput()
+    {
+        if (!_directEraserActive) return;
+        if (_editingModeBeforeDirectErase is InkCanvasEditingMode previous &&
+            EditingMode == InkCanvasEditingMode.EraseByStroke)
+            EditingMode = previous;
+        _editingModeBeforeDirectErase = null;
+        _directEraserActive = false;
     }
 
     protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
@@ -547,8 +694,22 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         _lastNativeRawPressure = 0;
         _lastNativeMappedPressure = 0;
         _lastPressureSource = "Windows Pointer";
+        EndDirectEraserInput();
         if (completedStroke is not null && completedStroke.StylusPoints.Count > 0)
             OnStrokeCollected(new InkCanvasStrokeCollectedEventArgs(completedStroke));
+    }
+
+    private void CancelNativeInkStrokeForEraser()
+    {
+        Stroke? canceledStroke = _nativeStroke;
+        _nativeStroke = null;
+        _wintabDrawing = false;
+        _lastNativePoint = null;
+        _lastNativeRawPressure = 0;
+        _lastNativeMappedPressure = 0;
+        _lastPressureSource = "Windows Pointer";
+        if (canceledStroke is not null && Strokes.Contains(canceledStroke))
+            Strokes.Remove(canceledStroke);
     }
 
     private sealed class PressureCurveStylusPlugIn : StylusPlugIn
