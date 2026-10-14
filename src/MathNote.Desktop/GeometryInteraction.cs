@@ -3756,11 +3756,8 @@ public partial class MainWindow
             _regionEraseGesture = true;
             _regionEraseChanged = false;
         }
-        if (e.StylusDevice.Inverted || _stylusEraseButtonDown ||
-            IsEraserButtonPressed(e.StylusDevice))
+        if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
             EraseGeometryAt(e.GetPosition(Board));
-        // Do not mark the event handled. InkCanvas must receive the original
-        // stylus stream so EditingModeInverted/EraseByStroke can erase natively.
     }
 
     private void Board_PreviewStylusUp(object sender, StylusEventArgs e)
@@ -3775,8 +3772,7 @@ public partial class MainWindow
 
     private void Board_PreviewStylusMove(object sender, StylusEventArgs e)
     {
-        if (e.StylusDevice.Inverted || _stylusEraseButtonDown ||
-            IsEraserButtonPressed(e.StylusDevice))
+        if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
             EraseGeometryAt(e.GetPosition(Board));
     }
 
@@ -3785,42 +3781,31 @@ public partial class MainWindow
         if (_tool is not (ToolMode.Pen or ToolMode.Highlighter) || !IsEraserStylusButton(e)) return;
         _stylusEraseButtonDown = true;
         Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
-        Board.Cursor = Cursors.Cross;
         EraseGeometryAt(e.GetPosition(Board));
-        // Deliberately leave e.Handled false; this is the v0.6.1 input path.
     }
 
     private void Board_PreviewStylusButtonUp(object sender, StylusButtonEventArgs e)
     {
         if (!_stylusEraseButtonDown || !IsEraserStylusButton(e)) return;
         _stylusEraseButtonDown = false;
-        RestoreInkEditingMode();
+        Board.EditingMode = _tool switch
+        {
+            ToolMode.Pen or ToolMode.Highlighter => InkCanvasEditingMode.Ink,
+            ToolMode.Eraser => InkCanvasEditingMode.EraseByStroke,
+            ToolMode.RegionEraser => InkCanvasEditingMode.EraseByPoint,
+            ToolMode.InkSelect => InkCanvasEditingMode.Select,
+            _ => InkCanvasEditingMode.None
+        };
     }
 
     private static bool IsEraserStylusButton(StylusButtonEventArgs e)
-        => IsEraserStylusButton(e.StylusButton);
-
-    private static bool IsEraserStylusButton(StylusButton button)
     {
-        // Drivers localize and rename buttons, so the WPF property GUID is the
-        // authoritative identifier. Names remain only as a legacy-driver fallback.
-        if (button.Guid == StylusPointProperties.TipButton.Id) return false;
-        if (button.Guid == StylusPointProperties.BarrelButton.Id ||
-            button.Guid == StylusPointProperties.SecondaryTipButton.Id) return true;
-        string name = button.Name ?? string.Empty;
-        if (name.Contains("tip", StringComparison.OrdinalIgnoreCase) &&
-            !name.Contains("secondary", StringComparison.OrdinalIgnoreCase)) return false;
+        // Keep the v0.6.1 name-based path. Some tablet drivers report their
+        // erase switch with the tip GUID, so rejecting TipButton by GUID breaks it.
+        string name = e.StylusButton.Name ?? string.Empty;
         return name.Contains("barrel", StringComparison.OrdinalIgnoreCase) ||
                name.Contains("secondary", StringComparison.OrdinalIgnoreCase) ||
                name.Contains("eraser", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsEraserButtonPressed(StylusDevice device)
-    {
-        foreach (StylusButton button in device.StylusButtons)
-            if (button.StylusButtonState == StylusButtonState.Down && IsEraserStylusButton(button))
-                return true;
-        return false;
     }
 
     private void RestoreInkEditingMode()

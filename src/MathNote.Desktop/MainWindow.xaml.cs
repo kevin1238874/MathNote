@@ -2544,6 +2544,18 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        bool penShortcutOverCanvas = Board.IsMouseOver || Board.IsStylusOver;
+        if (Keyboard.Modifiers == ModifierKeys.None && (e.Key is Key.B or Key.E) &&
+            (penShortcutOverCanvas || Keyboard.FocusedElement is not TextBoxBase))
+        {
+            SetTool(e.Key == Key.E ? ToolMode.Eraser : ToolMode.Pen);
+            Board.Focus();
+            _viewModel.StatusText = e.Key == Key.E
+                ? "Pen eraser mode"
+                : "Pen writing mode";
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             _pendingPoints.Clear();
