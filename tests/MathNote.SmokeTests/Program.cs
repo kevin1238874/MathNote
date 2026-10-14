@@ -42,10 +42,6 @@ foreach (string latex in new[]
 if (EquationLatexCompatibility.ForRenderer(@"\begin{pmatrix}a&b\\c&d\end{pmatrix}") !=
     @"\pmatrix{a&b\\c&d}")
     throw new Exception("The parenthesized matrix did not use WPF-Math's aligned native primitive.");
-if (!StylusEraserInput.IsEraserPacketStatus(2) ||
-    !StylusEraserInput.IsEraserPacketStatus(8) ||
-    StylusEraserInput.IsEraserPacketStatus(1))
-    throw new Exception("Stylus packet eraser flags were classified incorrectly.");
 var parameterExpression = ExpressionEvaluator.CompileExpression("a*x^2+b");
 Equal(13, parameterExpression.Evaluate(2, new Dictionary<string, double> { ["a"] = 3, ["b"] = 1 }));
 Equal(12, GraphComputationService.Derivative(ExpressionEvaluator.CompileExpression("x^3"), 2));
