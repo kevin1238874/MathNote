@@ -505,6 +505,11 @@ public partial class MainWindow : Window
     private void OnStrokesChanged(object? sender, StrokeCollectionChangedEventArgs e)
     {
         foreach (Stroke stroke in e.Added) AssignStrokePage(stroke);
+        if (_stylusEraseGesture)
+        {
+            _stylusEraseChanged = true;
+            return;
+        }
         if (_regionEraseGesture)
         {
             _regionEraseChanged = true;
@@ -1156,6 +1161,8 @@ public partial class MainWindow : Window
         _selectedGraphId = null;
         _tool = tool;
         _stylusEraseButtonDown = false;
+        _stylusEraseGesture = false;
+        _stylusEraseChanged = false;
         _mouseRightInkErase = false;
         if (tool != ToolMode.InkSelect && Board.GetSelectedStrokes().Count > 0)
             Board.Select(new StrokeCollection());
@@ -1194,8 +1201,8 @@ public partial class MainWindow : Window
             _viewModel.StatusText = tool switch
             {
                 ToolMode.Move => "Move: drag a named point or figure; right-drag empty paper to box-select",
-                ToolMode.Pen => "Pen: left-drag to write; hold right mouse to erase",
-                ToolMode.Highlighter => "Highlighter: left-drag to mark; hold right mouse to erase",
+                ToolMode.Pen => "Pen: write normally; hold the pen side button or right mouse to erase",
+                ToolMode.Highlighter => "Highlighter: mark normally; hold the pen side button or right mouse to erase",
                 ToolMode.RegionEraser => "Region eraser: drag across ink to erase only the touched area",
                 ToolMode.Delete => "Delete: click a point or figure (linked geometry is also removed)",
                 ToolMode.ViewDelete => "Delete: click a point or figure (linked geometry is also removed)",

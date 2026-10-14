@@ -349,8 +349,9 @@ public partial class MainWindow
         {
             try
             {
-                WpfTeXFormulaParser.Instance.Parse(input.Text);
-                preview.Formula = input.Text;
+                string renderLatex = EquationLatexCompatibility.ForRenderer(input.Text);
+                WpfTeXFormulaParser.Instance.Parse(renderLatex);
+                preview.Formula = renderLatex;
                 feedback.Text = "Preview is valid"; feedback.Foreground = BrushOf("#15803D");
                 insert.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
             }

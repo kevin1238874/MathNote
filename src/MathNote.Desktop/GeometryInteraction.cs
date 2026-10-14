@@ -37,6 +37,8 @@ public partial class MainWindow
     private bool _selectionClickPending;
     private bool _updatingProperties;
     private bool _stylusEraseButtonDown;
+    private bool _stylusEraseGesture;
+    private bool _stylusEraseChanged;
     private bool _mouseRightInkErase;
     private Guid? _transformSourcePointId;
     private Guid? _transformSourceItemId;
@@ -3757,22 +3759,48 @@ public partial class MainWindow
             _regionEraseGesture = true;
             _regionEraseChanged = false;
         }
-        if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
-            EraseGeometryAt(e.GetPosition(Board));
+        bool erase = e.StylusDevice.Inverted || _stylusEraseButtonDown ||
+            IsEraserButtonPressed(e.StylusDevice);
+        if (!erase) return;
+        _stylusEraseButtonDown |= !e.StylusDevice.Inverted && IsEraserButtonPressed(e.StylusDevice);
+        _stylusEraseGesture = true;
+        _stylusEraseChanged = false;
+        Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
+        EraseInkAndGeometryAt(e.GetPosition(Board));
+        e.Handled = true;
     }
 
     private void Board_PreviewStylusUp(object sender, StylusEventArgs e)
     {
-        if (!_regionEraseGesture) return;
-        _regionEraseGesture = false;
-        if (_regionEraseChanged) RecordChange();
-        _regionEraseChanged = false;
+        if (_stylusEraseGesture)
+        {
+            _stylusEraseGesture = false;
+            if (_stylusEraseChanged) RecordChange();
+            _stylusEraseChanged = false;
+            RestoreInkEditingMode();
+            e.Handled = true;
+        }
+        if (_regionEraseGesture)
+        {
+            _regionEraseGesture = false;
+            if (_regionEraseChanged) RecordChange();
+            _regionEraseChanged = false;
+        }
     }
 
     private void Board_PreviewStylusMove(object sender, StylusEventArgs e)
     {
-        if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
-            EraseGeometryAt(e.GetPosition(Board));
+        bool erase = e.StylusDevice.Inverted || _stylusEraseButtonDown ||
+            IsEraserButtonPressed(e.StylusDevice);
+        if (!erase) return;
+        if (!_stylusEraseGesture)
+        {
+            _stylusEraseGesture = true;
+            _stylusEraseChanged = false;
+        }
+        Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
+        EraseInkAndGeometryAt(e.GetPosition(Board));
+        e.Handled = true;
     }
 
     private void Board_PreviewStylusButtonDown(object sender, StylusButtonEventArgs e)
@@ -3780,13 +3808,53 @@ public partial class MainWindow
         if (_tool is not (ToolMode.Pen or ToolMode.Highlighter) || !IsEraserStylusButton(e)) return;
         _stylusEraseButtonDown = true;
         Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
-        EraseGeometryAt(e.GetPosition(Board));
+        Board.Cursor = Cursors.Cross;
+        if (!e.InAir)
+        {
+            _stylusEraseGesture = true;
+            _stylusEraseChanged = false;
+            EraseInkAndGeometryAt(e.GetPosition(Board));
+        }
+        e.Handled = true;
     }
 
     private void Board_PreviewStylusButtonUp(object sender, StylusButtonEventArgs e)
     {
         if (!_stylusEraseButtonDown || !IsEraserStylusButton(e)) return;
         _stylusEraseButtonDown = false;
+        if (!_stylusEraseGesture) RestoreInkEditingMode();
+        e.Handled = true;
+    }
+
+    private static bool IsEraserStylusButton(StylusButtonEventArgs e)
+        => IsEraserStylusButton(e.StylusButton);
+
+    private static bool IsEraserStylusButton(StylusButton button)
+    {
+        // Drivers localize and rename buttons, so the WPF property GUID is the
+        // authoritative identifier. Names remain only as a legacy-driver fallback.
+        if (button.Guid == StylusPointProperties.TipButton.Id) return false;
+        if (button.Guid == StylusPointProperties.BarrelButton.Id ||
+            button.Guid == StylusPointProperties.SecondaryTipButton.Id) return true;
+        string name = button.Name ?? string.Empty;
+        if (name.Contains("tip", StringComparison.OrdinalIgnoreCase) &&
+            !name.Contains("secondary", StringComparison.OrdinalIgnoreCase)) return false;
+        return name.Contains("barrel", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("secondary", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("eraser", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("button", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsEraserButtonPressed(StylusDevice device)
+    {
+        foreach (StylusButton button in device.StylusButtons)
+            if (button.StylusButtonState == StylusButtonState.Down && IsEraserStylusButton(button))
+                return true;
+        return false;
+    }
+
+    private void RestoreInkEditingMode()
+    {
         Board.EditingMode = _tool switch
         {
             ToolMode.Pen or ToolMode.Highlighter => InkCanvasEditingMode.Ink,
@@ -3795,16 +3863,8 @@ public partial class MainWindow
             ToolMode.InkSelect => InkCanvasEditingMode.Select,
             _ => InkCanvasEditingMode.None
         };
-    }
-
-    private static bool IsEraserStylusButton(StylusButtonEventArgs e)
-    {
-        // WPF also raises StylusButtonDown for the pen tip (usually "Tip Switch").
-        // Treat only a barrel/secondary/eraser control as the temporary eraser.
-        string name = e.StylusButton.Name ?? string.Empty;
-        return name.Contains("barrel", StringComparison.OrdinalIgnoreCase) ||
-               name.Contains("secondary", StringComparison.OrdinalIgnoreCase) ||
-               name.Contains("eraser", StringComparison.OrdinalIgnoreCase);
+        Board.Cursor = _tool is ToolMode.Pen or ToolMode.Highlighter ? Cursors.Pen :
+            _tool is ToolMode.Eraser or ToolMode.RegionEraser ? Cursors.Cross : Cursors.Arrow;
     }
 
     private void EraseGeometryAt(Point location)
@@ -3827,6 +3887,7 @@ public partial class MainWindow
         if (strokes.Count > 0)
         {
             Board.Strokes.Remove(strokes);
+            if (_stylusEraseGesture) _stylusEraseChanged = true;
             return;
         }
         EraseGeometryAt(location);

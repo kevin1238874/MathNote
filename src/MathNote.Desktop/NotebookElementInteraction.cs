@@ -82,7 +82,7 @@ public partial class MainWindow
             {
                 return new FormulaControl
                 {
-                    Formula = widget.Text,
+                    Formula = EquationLatexCompatibility.ForRenderer(widget.Text),
                     Scale = widget.FontSize,
                     Foreground = BrushOf(widget.Color),
                     HorizontalAlignment = HorizontalAlignment.Center,

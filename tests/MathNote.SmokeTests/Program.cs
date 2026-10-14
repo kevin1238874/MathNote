@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using WpfMath.Parsers;
 
 static void Equal(double expected, double actual)
 {
@@ -30,6 +31,14 @@ Equal(512, ExpressionEvaluator.Compile("2^3^2")(0));
 Equal(3, ExpressionEvaluator.Compile("sqrt(9)")(0));
 Equal(10, ExpressionEvaluator.Compile("log(100) + ln(e^8)")(0));
 Equal(7, ExpressionEvaluator.Compile("y = 2x + 3")(2));
+foreach (string latex in new[]
+{
+    @"\begin{matrix}a&b\\c&d\end{matrix}",
+    @"\begin{bmatrix}a&b\\c&d\end{bmatrix}",
+    @"A=\begin{pmatrix}1&2\\3&4\end{pmatrix}",
+    @"\begin{vmatrix}a&b\\c&d\end{vmatrix}"
+})
+    WpfTeXFormulaParser.Instance.Parse(EquationLatexCompatibility.ForRenderer(latex));
 var parameterExpression = ExpressionEvaluator.CompileExpression("a*x^2+b");
 Equal(13, parameterExpression.Evaluate(2, new Dictionary<string, double> { ["a"] = 3, ["b"] = 1 }));
 Equal(12, GraphComputationService.Derivative(ExpressionEvaluator.CompileExpression("x^3"), 2));
