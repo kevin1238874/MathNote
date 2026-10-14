@@ -7,7 +7,20 @@ namespace MathNote.Desktop;
 
 public partial class App : System.Windows.Application
 {
-    public App() => DispatcherUnhandledException += OnDispatcherUnhandledException;
+    static App()
+    {
+        // The optional WPF WM_POINTER stack crashes on some tablet drivers that
+        // expose duplicate HID properties. MathNote reads WM_POINTER itself and
+        // has a Wintab fallback, so keep WPF on its stable legacy input stack.
+        AppContext.SetSwitch(
+            "Switch.System.Windows.Input.Stylus.EnablePointerSupport",
+            false);
+    }
+
+    public App()
+    {
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {

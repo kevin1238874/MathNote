@@ -1,6 +1,8 @@
 using MathNote.Application;
 using System.IO;
+using System.Reflection;
 using MathNote.Domain;
+using MathNote.Desktop;
 using MathNote.Infrastructure;
 using MathNote.Ink;
 using MathNote.Math;
@@ -11,6 +13,9 @@ using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using WpfMath.Parsers;
+using WpfMath;
+using WpfMath.Rendering;
+using XamlMath;
 
 static void Equal(double expected, double actual)
 {
@@ -40,8 +45,27 @@ foreach (string latex in new[]
 })
     WpfTeXFormulaParser.Instance.Parse(EquationLatexCompatibility.ForRenderer(latex));
 if (EquationLatexCompatibility.ForRenderer(@"\begin{pmatrix}a&b\\c&d\end{pmatrix}") !=
-    @"\pmatrix{a&b\\c&d}")
-    throw new Exception("The parenthesized matrix did not use WPF-Math's aligned native primitive.");
+    @"\left(\matrix{a&b\\c&d}\right)")
+    throw new Exception("The parenthesized matrix was not rendered as one aligned matrix atom.");
+var matrixDebugFormula = WpfTeXFormulaParser.Instance.Parse(@"\left(\matrix{a&b\\c&d}\right)");
+var createBox = typeof(TexFormula).GetMethod("CreateBox", BindingFlags.Instance | BindingFlags.NonPublic)
+    ?? throw new Exception("Could not locate the XAML-Math box factory.");
+var matrixDebugBox = (XamlMath.Boxes.Box)(createBox.Invoke(
+    matrixDebugFormula,
+    new object[] { WpfTeXEnvironment.Create(TexStyle.Display, 20, "Arial") })
+    ?? throw new Exception("XAML-Math returned no box."));
+var matrixRows = matrixDebugBox.Children.Single(child =>
+    child.GetType().Name == "VerticalBox" && child.Children.Count == 2);
+static double CellBaseline(XamlMath.Boxes.Box container) =>
+    -container.Height + container.Children[0].TotalHeight + container.Children[1].Height;
+double uncorrectedBaselineDifference = System.Math.Abs(
+    CellBaseline(matrixRows.Children[0].Children[1]) -
+    CellBaseline(matrixRows.Children[0].Children[4]));
+if (uncorrectedBaselineDifference < 0.01)
+    throw new Exception("The matrix baseline regression fixture no longer reproduces the renderer defect.");
+MatrixBoxAlignment.Correct(matrixDebugBox);
+foreach (var row in matrixRows.Children)
+    Equal(CellBaseline(row.Children[1]), CellBaseline(row.Children[4]));
 var parameterExpression = ExpressionEvaluator.CompileExpression("a*x^2+b");
 Equal(13, parameterExpression.Evaluate(2, new Dictionary<string, double> { ["a"] = 3, ["b"] = 1 }));
 Equal(12, GraphComputationService.Derivative(ExpressionEvaluator.CompileExpression("x^3"), 2));
@@ -99,6 +123,30 @@ var regression = StatisticsService.Regress(StatisticsService.ParsePairs("0,1\n1,
 Equal(2, regression.Slope); Equal(1, regression.Intercept); Equal(1, regression.RSquared);
 Equal(0.5, StatisticsService.NormalCdf(0));
 Equal(0.375, StatisticsService.BinomialPmf(2, 3, 0.5));
+var discreteFrequency = StatisticsService.BuildFrequencyTable("1,2\n2,3\n4,5",
+    StatisticalDataKind.Discrete, StatisticalInputMode.Frequency);
+if (discreteFrequency.Rows.Count != 3 || discreteFrequency.TotalFrequency != 10 ||
+    discreteFrequency.Rows[1].CumulativeFrequency != 5)
+    throw new Exception("Discrete frequency table construction failed.");
+var continuousRelative = StatisticsService.BuildFrequencyTable("0,10,25%\n10,30,75%",
+    StatisticalDataKind.Continuous, StatisticalInputMode.RelativeFrequency);
+if (continuousRelative.Rows.Count != 2 || continuousRelative.FrequenciesKnown ||
+    System.Math.Abs(continuousRelative.Rows[1].CumulativeRelativeFrequency - 1) > 1e-9)
+    throw new Exception("Continuous relative-frequency table construction failed.");
+try
+{
+    StatisticsService.BuildFrequencyTable("1,40%\n2,50%",
+        StatisticalDataKind.Discrete, StatisticalInputMode.RelativeFrequency);
+    throw new Exception("An invalid relative-frequency total was accepted.");
+}
+catch (FormatException exception) when (exception.Message.Contains("100%", StringComparison.Ordinal)) { }
+try
+{
+    StatisticsService.BuildFrequencyTable("0,10,3\n8,20,4",
+        StatisticalDataKind.Continuous, StatisticalInputMode.Frequency);
+    throw new Exception("Overlapping continuous classes were accepted.");
+}
+catch (FormatException exception) when (exception.Message.Contains("overlap", StringComparison.OrdinalIgnoreCase)) { }
 
 var projected = ThreeDMath.Project(new Vector3D(1, 0, 0), 0, 0, 10, 100, 100);
 Equal(110, projected.X); Equal(100, projected.Y);
@@ -114,6 +162,132 @@ var inflections = GraphComputationService.InflectionPoints(ExpressionEvaluator.C
 if (!inflections.Any(point => System.Math.Abs(point.X) < 0.02)) throw new Exception("Graph inflection detection failed.");
 var verticalAsymptotes = GraphComputationService.VerticalAsymptotes(ExpressionEvaluator.CompileExpression("1/x"), -3, 3);
 if (!verticalAsymptotes.Any(value => System.Math.Abs(value) < 0.02)) throw new Exception("Graph asymptote detection failed.");
+var quadraticVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("x^2"), -3, 3);
+if (quadraticVariation.Intervals.Count != 2 ||
+    quadraticVariation.Intervals[0].Trend != VariationTrend.Decreasing ||
+    quadraticVariation.Intervals[1].Trend != VariationTrend.Increasing ||
+    !quadraticVariation.Boundaries.Any(value => value.IsStationary && System.Math.Abs(value.X) < 0.01))
+    throw new Exception("The variation table did not classify the minimum of x^2 correctly.");
+var cubicVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("x^3"), -3, 3);
+if (cubicVariation.Intervals.Any(value => value.Trend != VariationTrend.Increasing) ||
+    !cubicVariation.Boundaries.Any(value => value.IsStationary && System.Math.Abs(value.X) < 0.01))
+    throw new Exception("The variation table incorrectly treated the stationary point of x^3 as an extremum.");
+var reciprocalVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("1/x"), -3, 3);
+if (!reciprocalVariation.Boundaries.Any(value => value.IsDiscontinuity && System.Math.Abs(value.X) < 0.02) ||
+    reciprocalVariation.Intervals.Any(value => value.Trend != VariationTrend.Decreasing))
+    throw new Exception("The variation table did not split 1/x at its discontinuity.");
+var unboundedRationalVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("(x+1)/(x+2)"),
+    double.NegativeInfinity, double.PositiveInfinity);
+var rationalBreak = unboundedRationalVariation.Boundaries.Single(value => value.IsDiscontinuity);
+if (System.Math.Abs(rationalBreak.X + 2) > 0.02 ||
+    unboundedRationalVariation.Boundaries[0].X != double.NegativeInfinity ||
+    unboundedRationalVariation.Boundaries[^1].X != double.PositiveInfinity ||
+    unboundedRationalVariation.Boundaries[0].RightLimit.Kind != VariationLimitKind.Finite ||
+    System.Math.Abs(unboundedRationalVariation.Boundaries[0].RightLimit.Value - 1) > 0.01 ||
+    unboundedRationalVariation.Boundaries[^1].LeftLimit.Kind != VariationLimitKind.Finite ||
+    System.Math.Abs(unboundedRationalVariation.Boundaries[^1].LeftLimit.Value - 1) > 0.01 ||
+    rationalBreak.LeftLimit.Kind != VariationLimitKind.PositiveInfinity ||
+    rationalBreak.RightLimit.Kind != VariationLimitKind.NegativeInfinity ||
+    unboundedRationalVariation.Intervals.Any(value => value.Trend != VariationTrend.Increasing))
+    throw new Exception($"The unbounded variation table lost an asymptote or one-sided limit: " +
+        $"x={rationalBreak.X}, left={rationalBreak.LeftLimit}, right={rationalBreak.RightLimit}, " +
+        $"at−∞={unboundedRationalVariation.Boundaries[0].RightLimit}, " +
+        $"at+∞={unboundedRationalVariation.Boundaries[^1].LeftLimit}, " +
+        $"trends={string.Join(',', unboundedRationalVariation.Intervals.Select(value => value.Trend))}.");
+var removableVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("(x^2-1)/(x-1)"), -4, 4);
+var removableHole = removableVariation.Boundaries.Single(value => value.IsDiscontinuity);
+if (System.Math.Abs(removableHole.X - 1) > 0.01 ||
+    removableHole.LeftLimit.Kind != VariationLimitKind.Finite ||
+    removableHole.RightLimit.Kind != VariationLimitKind.Finite ||
+    System.Math.Abs(removableHole.LeftLimit.Value - 2) > 0.01 ||
+    System.Math.Abs(removableHole.RightLimit.Value - 2) > 0.01)
+    throw new Exception("The variation table did not retain a removable discontinuity.");
+var absoluteVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("abs(x)"),
+    double.NegativeInfinity, double.PositiveInfinity);
+if (!absoluteVariation.Boundaries.Any(value => value.IsNonDifferentiable && System.Math.Abs(value.X) < 0.01) ||
+    absoluteVariation.Intervals.Count != 2 ||
+    absoluteVariation.Intervals[0].Trend != VariationTrend.Decreasing ||
+    absoluteVariation.Intervals[1].Trend != VariationTrend.Increasing)
+    throw new Exception("The variation table did not classify the cusp of abs(x).");
+var wrappedAbsoluteVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("sqrt((x-1)^2)"), -3, 4);
+if (wrappedAbsoluteVariation.Boundaries.Any(value => value.IsDiscontinuity) ||
+    !wrappedAbsoluteVariation.Boundaries.Any(value => value.IsNonDifferentiable && System.Math.Abs(value.X - 1) < 0.01))
+    throw new Exception("A continuous square-root cusp was misclassified as a discontinuity.");
+var squareRootVariation = GraphComputationService.VariationTable(
+    ExpressionEvaluator.CompileExpression("sqrt(x-1)"),
+    double.NegativeInfinity, double.PositiveInfinity);
+if (!squareRootVariation.Boundaries.Any(value => value.IsDiscontinuity && System.Math.Abs(value.X - 1) < 0.01) ||
+    squareRootVariation.Intervals[0].Trend != VariationTrend.Undefined ||
+    squareRootVariation.Intervals[^1].Trend != VariationTrend.Increasing)
+    throw new Exception("The variation table did not preserve a one-sided domain boundary.");
+Exception? variationRenderFailure = null;
+var variationRenderThread = new Thread(() =>
+{
+    try
+    {
+        var visualData = new VariationTableData
+        {
+            FunctionName = "f₁", Expression = "(x+1)/(x+2)", RangeStart = "−∞", RangeEnd = "+∞",
+            Boundaries =
+            [
+                new() { X = "−∞", RightLimit = "1" },
+                new() { X = "−2", LeftLimit = "+∞", RightLimit = "−∞", IsDiscontinuity = true },
+                new() { X = "+∞", LeftLimit = "1" }
+            ],
+            Intervals =
+            [
+                new() { Direction = VariationDirection.Increasing },
+                new() { Direction = VariationDirection.Increasing }
+            ]
+        };
+        Type controlType = typeof(MainWindow).Assembly.GetType(
+            "MathNote.Desktop.VariationTableControl", throwOnError: true)!;
+        var control = (FrameworkElement)(Activator.CreateInstance(controlType,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null, args: [visualData], culture: null)
+            ?? throw new Exception("Could not create the variation-table renderer."));
+        control.Measure(new System.Windows.Size(700, 218));
+        control.Arrange(new Rect(0, 0, 700, 218));
+        control.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(700, 218, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(control);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = new MemoryStream();
+        encoder.Save(output);
+        if (output.Length < 2_000) throw new Exception("The variation-table renderer produced an empty image.");
+        string? previewPath = Environment.GetEnvironmentVariable("MATHNOTE_VARIATION_PREVIEW");
+        if (!string.IsNullOrWhiteSpace(previewPath)) File.WriteAllBytes(previewPath, output.ToArray());
+    }
+    catch (Exception exception) { variationRenderFailure = exception; }
+});
+variationRenderThread.SetApartmentState(ApartmentState.STA);
+variationRenderThread.Start();
+variationRenderThread.Join();
+if (variationRenderFailure is not null)
+    throw new Exception("The variation-table visual smoke test failed.", variationRenderFailure);
+var graphDependencyDocument = new NoteDocument();
+var dependencySource = new GraphExpression { Name = "f_1", Expression = "x^2" };
+var dependencyTransform = new GraphExpression
+{
+    Name = "f_2", Expression = "2*(x-1)^2", TransformKind = GraphTransformKind.Affine,
+    SourceExpressionId = dependencySource.Id, HorizontalShift = 1, VerticalScale = 2
+};
+graphDependencyDocument.Graphs.Add(new GraphWidget { Expressions = [dependencySource, dependencyTransform] });
+if (GeometryDocumentIntegrity.Validate(graphDependencyDocument).Count != 0)
+    throw new Exception("A valid graph transformation dependency failed integrity validation.");
+dependencySource.TransformKind = GraphTransformKind.Affine;
+dependencySource.SourceExpressionId = dependencyTransform.Id;
+if (!GeometryDocumentIntegrity.Validate(graphDependencyDocument)
+        .Any(value => value.Contains("cyclic", StringComparison.OrdinalIgnoreCase)))
+    throw new Exception("A cyclic graph transformation dependency was accepted.");
 var original = new GeometryItem { Kind = GeometryKind.Segment, X2 = 123 };
 var copy = original.Copy();
 copy.X2 = 789;
@@ -127,6 +301,478 @@ catch (FormatException) { }
 
 static Stroke InkStroke(IEnumerable<Point> points) => new(new StylusPointCollection(
     points.Select(point => new StylusPoint(point.X, point.Y))));
+float softPressure = InkPressureCurve.Map(0.25f, InkPressureProfile.Soft);
+float balancedPressure = InkPressureCurve.Map(0.25f, InkPressureProfile.Balanced);
+float firmPressure = InkPressureCurve.Map(0.25f, InkPressureProfile.Firm);
+if (!(softPressure > balancedPressure && balancedPressure > firmPressure))
+    throw new Exception("Ink pressure profiles are not ordered correctly for a light touch.");
+if (InkPressureCurve.Map(-1, InkPressureProfile.Balanced) < 0 ||
+    InkPressureCurve.Map(2, InkPressureProfile.Balanced) > 1)
+    throw new Exception("Ink pressure mapping escaped the supported 0..1 range.");
+Equal(0f, InkPressureCurve.FromWindowsPointer(0, isReported: true));
+Equal(0.5f, InkPressureCurve.FromWindowsPointer(512, isReported: true));
+Equal(1f, InkPressureCurve.FromWindowsPointer(1024, isReported: true));
+Equal(1f, InkPressureCurve.FromWindowsPointer(8191, isReported: true));
+Equal(0.5f, InkPressureCurve.FromWindowsPointer(0, isReported: false));
+Equal(0f, InkPressureCurve.FromDeviceRange(0, 0, 8191));
+if (System.Math.Abs(InkPressureCurve.FromDeviceRange(4096, 0, 8191) - 0.5f) > 0.001f)
+    throw new Exception("Raw pressure midpoint normalization failed.");
+Equal(1f, InkPressureCurve.FromDeviceRange(8191, 0, 8191));
+Equal(0.5f, InkPressureCurve.FromDeviceRange(5, 5, 5));
+var pressureStroke = new Stroke(new StylusPointCollection
+{
+    new StylusPoint(10, 10, 0.12f),
+    new StylusPoint(20, 20, 0.55f),
+    new StylusPoint(30, 30, 0.94f)
+});
+pressureStroke.DrawingAttributes.IgnorePressure = false;
+var pressureRoundTrip = InkBinarySerializer.Deserialize(
+    InkBinarySerializer.Serialize(new StrokeCollection { pressureStroke }));
+if (pressureRoundTrip.Count != 1 || pressureRoundTrip[0].DrawingAttributes.IgnorePressure ||
+    pressureRoundTrip[0].StylusPoints[2].PressureFactor <= pressureRoundTrip[0].StylusPoints[0].PressureFactor)
+    throw new Exception("Pressure-aware ink did not survive the ISF round-trip.");
+float previousMappedPressure = 0;
+foreach (float rawPressure in new[] { 0f, 0.05f, 0.2f, 0.5f, 0.8f, 1f })
+{
+    float mappedPressure = InkPressureCurve.Map(rawPressure, InkPressureProfile.Balanced);
+    if (mappedPressure < previousMappedPressure)
+        throw new Exception("The ink pressure curve is not monotonic.");
+    previousMappedPressure = mappedPressure;
+}
+static Stroke ConstantPressureStroke(float pressure, bool ignorePressure)
+{
+    var attributes = new DrawingAttributes
+    {
+        Width = 10, Height = 10, IgnorePressure = ignorePressure, FitToCurve = true
+    };
+    return new Stroke(new StylusPointCollection
+    {
+        new StylusPoint(0, 0, pressure),
+        new StylusPoint(50, 0, pressure),
+        new StylusPoint(100, 0, pressure)
+    }, attributes);
+}
+double lightPressureHeight = ConstantPressureStroke(0.1f, ignorePressure: false).GetBounds().Height;
+double hardPressureHeight = ConstantPressureStroke(1f, ignorePressure: false).GetBounds().Height;
+if (hardPressureHeight < lightPressureHeight * 2)
+    throw new Exception("WPF pressure rendering did not produce a visibly wider hard stroke.");
+double uniformLightHeight = ConstantPressureStroke(0.1f, ignorePressure: true).GetBounds().Height;
+double uniformHardHeight = ConstantPressureStroke(1f, ignorePressure: true).GetBounds().Height;
+if (System.Math.Abs(uniformLightHeight - uniformHardHeight) > 0.01)
+    throw new Exception("Uniform-width mouse fallback still responded to pressure.");
+Exception? pressureCanvasFailure = null;
+var pressureCanvasThread = new Thread(() =>
+{
+    try
+    {
+        var canvas = new PressureAwareInkCanvas();
+        if (!canvas.DefaultStylusPointDescription.HasProperty(StylusPointProperties.NormalPressure))
+            throw new Exception("PressureAwareInkCanvas does not request NormalPressure packets.");
+        canvas.ConfigurePressure(true, InkPressureProfile.Soft);
+        canvas.ConfigurePressure(false, InkPressureProfile.Firm);
+        var window = new Window { Width = 320, Height = 240, Content = canvas, ShowInTaskbar = false };
+        window.Show();
+        Type nativeSampleType = typeof(PressureAwareInkCanvas).Assembly.GetType(
+            "MathNote.Desktop.NativePenSample", throwOnError: true)!;
+        object nativeSample = Activator.CreateInstance(
+            nativeSampleType,
+            20,
+            20,
+            0.4f,
+            true,
+            "Smoke test",
+            true,
+            false)!;
+        Array nativeSamples = Array.CreateInstance(nativeSampleType, 1);
+        nativeSamples.SetValue(nativeSample, 0);
+        MethodInfo beginNativeStroke = typeof(PressureAwareInkCanvas).GetMethod(
+            "BeginNativeStroke",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        beginNativeStroke.Invoke(canvas, [nativeSamples]);
+        if (canvas.Strokes.Count != 1 || canvas.Strokes[0].StylusPoints.Count == 0)
+            throw new Exception("A native pressure stroke was not seeded with its first point.");
+        MethodInfo appendNativeSamples = typeof(PressureAwareInkCanvas).GetMethod(
+            "AppendNativeSamples",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Array movementSamples = Array.CreateInstance(nativeSampleType, 3);
+        for (int index = 0; index < movementSamples.Length; index++)
+        {
+            movementSamples.SetValue(Activator.CreateInstance(
+                nativeSampleType,
+                40 + index * 24,
+                32 + index * 9,
+                0.45f + index * 0.15f,
+                true,
+                "Wintab",
+                true,
+                false), index);
+        }
+        appendNativeSamples.Invoke(canvas, [movementSamples, false, false]);
+        if (canvas.Strokes[0].StylusPoints.Count != 4 ||
+            canvas.Strokes[0].StylusPoints[^1].X - canvas.Strokes[0].StylusPoints[0].X < 40)
+            throw new Exception("Native Wintab movement packets collapsed into a single dot.");
+        Type wintabContext = typeof(PressureAwareInkCanvas).Assembly.GetType(
+            "MathNote.Desktop.WintabPenContext", throwOnError: true)!;
+        MethodInfo mapWintabAxis = wintabContext.GetMethod(
+            "MapAxis",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        int mappedX = (int)mapWintabAxis.Invoke(
+            null, [800, 0, 1536, 0, 1920])!;
+        int mappedY = (int)mapWintabAxis.Invoke(
+            null, [432, 0, 864, 0, 1080])!;
+        Equal(1000, mappedX);
+        Equal(540, mappedY);
+        Equal(-500, (int)mapWintabAxis.Invoke(
+            null, [384, 0, 1536, -980, 1920])!);
+        MethodInfo mirrorWintabAxis = wintabContext.GetMethod(
+            "MirrorAxis", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Equal(980, (int)mirrorWintabAxis.Invoke(null, [100, 0, 1080])!);
+        Equal(930, (int)mirrorWintabAxis.Invoke(null, [-50, -100, 1080])!);
+        MethodInfo detectMirroredY = wintabContext.GetMethod(
+            "DetectMirroredYAxis", BindingFlags.Static | BindingFlags.NonPublic)!;
+        if (detectMirroredY.Invoke(null, [600, 100, 980, 605, 974]) is not true ||
+            detectMirroredY.Invoke(null, [600, 100, 980, 605, 106]) is not false)
+            throw new Exception("Wintab Y-axis orientation was inferred incorrectly.");
+        if (detectMirroredY.Invoke(null, [600, 100, 980, 900, 974]) is not null ||
+            detectMirroredY.Invoke(null, [600, 500, 580, 605, 540]) is not null)
+            throw new Exception("Ambiguous or stale cursor data changed Wintab Y orientation.");
+        window.Close();
+
+        var eraserCanvas = new PressureAwareInkCanvas
+        {
+            Width = 240, Height = 150,
+            Background = System.Windows.Media.Brushes.White,
+            EditingMode = System.Windows.Controls.InkCanvasEditingMode.Ink
+        };
+        var eraserWindow = new Window
+        {
+            Width = 300, Height = 210,
+            Content = eraserCanvas, ShowInTaskbar = false
+        };
+        eraserWindow.Show();
+        eraserWindow.UpdateLayout();
+        Type wintabSampleType = typeof(PressureAwareInkCanvas).Assembly.GetType(
+            "MathNote.Desktop.WintabPenSample", throwOnError: true)!;
+        MethodInfo handleWintab = typeof(PressureAwareInkCanvas).GetMethod(
+            "HandleWintabSample", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void SendWintab(double x, double y, bool contact, bool erase)
+        {
+            Point screen = eraserCanvas.PointToScreen(new Point(x, y));
+            object packet = Activator.CreateInstance(wintabSampleType,
+                (int)System.Math.Round(screen.X), (int)System.Math.Round(screen.Y),
+                contact ? 0.6f : 0f, contact, erase)!;
+            handleWintab.Invoke(eraserCanvas, [packet]);
+        }
+        eraserCanvas.Strokes.Add(new Stroke(new StylusPointCollection
+        {
+            new StylusPoint(30, 50), new StylusPoint(120, 50)
+        }));
+        SendWintab(70, 50, true, true);
+        SendWintab(70, 50, false, true);
+        if (eraserCanvas.Strokes.Count != 0)
+            throw new Exception("A Wintab pen-side eraser wrote instead of deleting ink.");
+        SendWintab(35, 65, true, false);
+        SendWintab(90, 65, true, false);
+        SendWintab(90, 65, false, false);
+        if (eraserCanvas.Strokes.Count != 1 ||
+            eraserCanvas.Strokes[0].StylusPoints.Count < 2)
+            throw new Exception("Wintab writing did not resume after the pen eraser.");
+        eraserCanvas.EditingMode = System.Windows.Controls.InkCanvasEditingMode.EraseByStroke;
+        SendWintab(70, 65, true, false);
+        SendWintab(70, 65, false, false);
+        if (eraserCanvas.Strokes.Count != 0)
+            throw new Exception("Wintab packets ignored the selected Eraser tool.");
+        eraserWindow.Close();
+
+        var scrolledCanvas = new PressureAwareInkCanvas
+        {
+            Width = 400,
+            Height = 600,
+            Background = System.Windows.Media.Brushes.White
+        };
+        var zoomedHost = new System.Windows.Controls.Grid
+        {
+            Width = 400,
+            Height = 600,
+            RenderTransform = new System.Windows.Media.ScaleTransform(1.3, 1.3)
+        };
+        zoomedHost.Children.Add(scrolledCanvas);
+        var scroller = new System.Windows.Controls.ScrollViewer
+        {
+            Content = zoomedHost,
+            HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto
+        };
+        var scrolledWindow = new Window
+        {
+            Width = 320,
+            Height = 240,
+            Content = scroller,
+            ShowInTaskbar = false
+        };
+        scrolledWindow.Show();
+        scroller.ScrollToVerticalOffset(140);
+        scroller.ScrollToHorizontalOffset(30);
+        scrolledWindow.UpdateLayout();
+        Point targetOnPage = new(100, 160);
+        Point screenPoint = scrolledCanvas.PointToScreen(targetOnPage);
+        Array scrolledSample = Array.CreateInstance(nativeSampleType, 1);
+        scrolledSample.SetValue(Activator.CreateInstance(
+            nativeSampleType,
+            (int)System.Math.Round(screenPoint.X),
+            (int)System.Math.Round(screenPoint.Y),
+            0.55f,
+            true,
+            "Wintab",
+            true,
+            false), 0);
+        beginNativeStroke.Invoke(scrolledCanvas, [scrolledSample]);
+        StylusPoint placedPoint = scrolledCanvas.Strokes[0].StylusPoints[0];
+        if (System.Math.Abs(placedPoint.X - targetOnPage.X) > 1 ||
+            System.Math.Abs(placedPoint.Y - targetOnPage.Y) > 1)
+            throw new Exception("A pen packet was misplaced on a scrolled, zoomed notebook page.");
+        scrolledWindow.Close();
+
+        var layeredNotebook = new System.Windows.Controls.Grid
+        {
+            Width = 220,
+            Height = 100
+        };
+        layeredNotebook.Children.Add(new System.Windows.Controls.Canvas
+        {
+            Background = System.Windows.Media.Brushes.White
+        });
+        var objectLayer = new System.Windows.Controls.Canvas
+        {
+            IsHitTestVisible = false
+        };
+        var graphFixture = new System.Windows.Controls.Border
+        {
+            Width = 120,
+            Height = 20,
+            Background = System.Windows.Media.Brushes.CornflowerBlue
+        };
+        System.Windows.Controls.Canvas.SetLeft(graphFixture, 50);
+        System.Windows.Controls.Canvas.SetTop(graphFixture, 70);
+        objectLayer.Children.Add(graphFixture);
+        layeredNotebook.Children.Add(objectLayer);
+        var inkLayer = new System.Windows.Controls.InkCanvas
+        {
+            Background = System.Windows.Media.Brushes.Transparent
+        };
+        var highlight = new Stroke(new StylusPointCollection
+        {
+            new StylusPoint(20, 50),
+            new StylusPoint(200, 50)
+        }, new DrawingAttributes
+        {
+            Color = System.Windows.Media.Color.FromRgb(250, 204, 21),
+            Width = 28,
+            Height = 28,
+            IsHighlighter = true
+        });
+        inkLayer.Strokes.Add(highlight);
+        inkLayer.Strokes.Add(new Stroke(new StylusPointCollection
+        {
+            new StylusPoint(20, 80),
+            new StylusPoint(200, 80)
+        }, new DrawingAttributes
+        {
+            Color = System.Windows.Media.Colors.Black,
+            Width = 10,
+            Height = 10
+        }));
+        layeredNotebook.Children.Add(inkLayer);
+        var contentLayer = new System.Windows.Controls.Canvas
+        {
+            Background = System.Windows.Media.Brushes.Transparent,
+            IsHitTestVisible = false
+        };
+        var blackTextFixture = new System.Windows.Controls.Border
+        {
+            Width = 120,
+            Height = 24,
+            Background = System.Windows.Media.Brushes.Black
+        };
+        System.Windows.Controls.Canvas.SetLeft(blackTextFixture, 50);
+        System.Windows.Controls.Canvas.SetTop(blackTextFixture, 38);
+        contentLayer.Children.Add(blackTextFixture);
+        layeredNotebook.Children.Add(contentLayer);
+        layeredNotebook.Measure(new Size(220, 100));
+        layeredNotebook.Arrange(new Rect(0, 0, 220, 100));
+        layeredNotebook.UpdateLayout();
+        var rendered = new RenderTargetBitmap(220, 100, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        rendered.Render(layeredNotebook);
+        var pixels = new byte[220 * 100 * 4];
+        rendered.CopyPixels(pixels, 220 * 4, 0);
+        static (byte Red, byte Green, byte Blue) Pixel(byte[] data, int x, int y)
+        {
+            int index = (y * 220 + x) * 4;
+            return (data[index + 2], data[index + 1], data[index]);
+        }
+        var protectedTextPixel = Pixel(pixels, 100, 50);
+        if (protectedTextPixel != (0, 0, 0))
+            throw new Exception("Highlighter compositing faded foreground notebook content.");
+        var markerPixel = Pixel(pixels, 30, 50);
+        if (markerPixel.Red < 240 || markerPixel.Green > 238 || markerPixel.Blue > 180)
+            throw new Exception("The default highlighter is still too pale or desaturated.");
+        if (Pixel(pixels, 100, 80) != (0, 0, 0))
+            throw new Exception("A graph rendered above the pen stroke and hid it.");
+
+        var pdfPixels = new byte[220 * 100 * 4];
+        for (int y = 0; y < 100; y++)
+        for (int x = 0; x < 220; x++)
+        {
+            int index = (y * 220 + x) * 4;
+            byte shade = x is >= 50 and < 170 && y is >= 44 and < 56
+                ? (byte)0 : (byte)255;
+            pdfPixels[index] = shade;
+            pdfPixels[index + 1] = shade;
+            pdfPixels[index + 2] = shade;
+            pdfPixels[index + 3] = 255;
+        }
+        var pdfBitmap = System.Windows.Media.Imaging.BitmapSource.Create(
+            220, 100, 96, 96, System.Windows.Media.PixelFormats.Bgra32,
+            null, pdfPixels, 220 * 4);
+        Type contrastType = typeof(PressureAwareInkCanvas).Assembly.GetType(
+            "MathNote.Desktop.PdfHighlightContrast", throwOnError: true)!;
+        MethodInfo createContrast = contrastType.GetMethod(
+            "Create", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var contrastBitmap = (System.Windows.Media.Imaging.BitmapSource)createContrast.Invoke(
+            null, [pdfBitmap])!;
+        var pdfTestLayers = new System.Windows.Controls.Grid { Width = 220, Height = 100 };
+        pdfTestLayers.Children.Add(new System.Windows.Controls.Image
+        {
+            Source = pdfBitmap, Width = 220, Height = 100
+        });
+        var pdfInk = new System.Windows.Controls.InkCanvas
+        {
+            Background = System.Windows.Media.Brushes.Transparent
+        };
+        var pdfHighlight = highlight.Clone();
+        var redAnnotation = new Stroke(new StylusPointCollection
+        {
+            new StylusPoint(100, 50), new StylusPoint(130, 50)
+        }, new DrawingAttributes
+        {
+            Color = System.Windows.Media.Colors.Red, Width = 8, Height = 8
+        });
+        pdfInk.Strokes.Add(pdfHighlight);
+        pdfInk.Strokes.Add(redAnnotation);
+        pdfTestLayers.Children.Add(pdfInk);
+        var pdfContrastLayer = new System.Windows.Controls.Canvas
+        {
+            Width = 220, Height = 100, IsHitTestVisible = false,
+            Clip = new System.Windows.Media.CombinedGeometry(
+                System.Windows.Media.GeometryCombineMode.Exclude,
+                pdfHighlight.GetGeometry(), redAnnotation.GetGeometry())
+        };
+        pdfContrastLayer.Children.Add(new System.Windows.Controls.Image
+        {
+            Source = contrastBitmap, Width = 220, Height = 100
+        });
+        pdfTestLayers.Children.Add(pdfContrastLayer);
+        pdfTestLayers.Measure(new Size(220, 100));
+        pdfTestLayers.Arrange(new Rect(0, 0, 220, 100));
+        pdfTestLayers.UpdateLayout();
+        var pdfRendered = new RenderTargetBitmap(
+            220, 100, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        pdfRendered.Render(pdfTestLayers);
+        var pdfResult = new byte[220 * 100 * 4];
+        pdfRendered.CopyPixels(pdfResult, 220 * 4, 0);
+        if (Pixel(pdfResult, 75, 50) != (0, 0, 0))
+            throw new Exception("A PDF text pixel faded beneath the highlighter.");
+        if (Pixel(pdfResult, 30, 50).Red < 220 ||
+            Pixel(pdfResult, 30, 50).Green > 245)
+            throw new Exception("The PDF contrast layer hid the highlighter on white paper.");
+        if (Pixel(pdfResult, 115, 50).Red < 240 ||
+            Pixel(pdfResult, 115, 50).Green > 30)
+            throw new Exception("PDF contrast restoration covered a normal pen annotation.");
+
+        var graphLayers = new System.Windows.Controls.Grid { Width = 220, Height = 100 };
+        graphLayers.Children.Add(new System.Windows.Controls.Border
+        {
+            Background = System.Windows.Media.Brushes.White
+        });
+        var graphObjects = new System.Windows.Controls.Canvas
+        {
+            Width = 220, Height = 100, IsHitTestVisible = false
+        };
+        var graphSurface = new System.Windows.Controls.Border
+        {
+            Width = 180, Height = 40, Background = System.Windows.Media.Brushes.White
+        };
+        System.Windows.Controls.Canvas.SetLeft(graphSurface, 20);
+        System.Windows.Controls.Canvas.SetTop(graphSurface, 30);
+        graphObjects.Children.Add(graphSurface);
+        var graphLabel = new System.Windows.Controls.Border
+        {
+            Width = 55, Height = 5, Background = System.Windows.Media.Brushes.Black
+        };
+        System.Windows.Controls.Canvas.SetLeft(graphLabel, 80);
+        System.Windows.Controls.Canvas.SetTop(graphLabel, 48);
+        graphObjects.Children.Add(graphLabel);
+        graphLayers.Children.Add(graphObjects);
+        graphLayers.Children.Add(new System.Windows.Controls.InkCanvas
+        {
+            Background = System.Windows.Media.Brushes.Transparent,
+            Strokes = new StrokeCollection { highlight.Clone() }
+        });
+        graphLayers.Measure(new Size(220, 100));
+        graphLayers.Arrange(new Rect(0, 0, 220, 100));
+        graphLayers.UpdateLayout();
+        MethodInfo createFromVisual = contrastType.GetMethod(
+            "CreateFromVisual", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var graphContrast = (System.Windows.Media.Imaging.BitmapSource)createFromVisual.Invoke(
+            null, [graphObjects, new Rect(0, 0, 220, 100)])!;
+        var graphContrastLayer = new System.Windows.Controls.Canvas
+        {
+            Width = 220, Height = 100,
+            IsHitTestVisible = false,
+            Clip = highlight.GetGeometry()
+        };
+        graphContrastLayer.Children.Add(new System.Windows.Controls.Image
+        {
+            Source = graphContrast, Width = 220, Height = 100
+        });
+        graphLayers.Children.Add(graphContrastLayer);
+        graphLayers.UpdateLayout();
+        var graphRendered = new RenderTargetBitmap(
+            220, 100, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        graphRendered.Render(graphLayers);
+        var graphPixels = new byte[220 * 100 * 4];
+        graphRendered.CopyPixels(graphPixels, 220 * 4, 0);
+        if (Pixel(graphPixels, 100, 50) != (0, 0, 0))
+            throw new Exception("Graph labels faded beneath the highlighter.");
+        if (Pixel(graphPixels, 50, 50).Red < 220 ||
+            Pixel(graphPixels, 50, 50).Green > 245)
+            throw new Exception("Graph contrast restoration hid the highlighter colour.");
+
+        var handwrittenInk = new System.Windows.Controls.InkCanvas
+        {
+            Width = 220, Height = 100,
+            Background = System.Windows.Media.Brushes.White
+        };
+        handwrittenInk.Strokes.Add(redAnnotation.Clone());
+        handwrittenInk.Strokes.Add(highlight.Clone());
+        handwrittenInk.Measure(new Size(220, 100));
+        handwrittenInk.Arrange(new Rect(0, 0, 220, 100));
+        var handwrittenBitmap = new RenderTargetBitmap(
+            220, 100, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        handwrittenBitmap.Render(handwrittenInk);
+        var handwrittenPixels = new byte[220 * 100 * 4];
+        handwrittenBitmap.CopyPixels(handwrittenPixels, 220 * 4, 0);
+        if (Pixel(handwrittenPixels, 115, 50).Red < 240 ||
+            Pixel(handwrittenPixels, 115, 50).Green > 30)
+            throw new Exception("Handwritten ink faded under a later highlighter stroke.");
+    }
+    catch (Exception exception) { pressureCanvasFailure = exception; }
+});
+pressureCanvasThread.SetApartmentState(ApartmentState.STA);
+pressureCanvasThread.Start();
+pressureCanvasThread.Join();
+if (pressureCanvasFailure is not null)
+    throw new Exception("The pressure-aware InkCanvas integration failed.", pressureCanvasFailure);
 var lineRecognition = InkShapeRecognizer.Recognize(new StrokeCollection
 {
     InkStroke(Enumerable.Range(0, 21).Select(index => new Point(index * 10, 30 + index % 2)))
@@ -775,17 +1421,28 @@ try
         PointIds = new() { persistedA.Id, persistedB.Id }, Color = "#DC2626", Opacity = 0.7,
         IsVisible = false, IsLocked = true
     });
+    var persistedFunction = new GraphExpression { Name = "f_1", Expression = "a*x^2", Color = "#7C3AED" };
+    var persistedTransform = new GraphExpression
+    {
+        Name = "f_2", Expression = "2*((x-1)^2)+3", TransformKind = GraphTransformKind.Affine,
+        SourceExpressionId = persistedFunction.Id, HorizontalShift = 1, VerticalShift = 3,
+        HorizontalScale = 1, VerticalScale = 2, Color = "#DC2626"
+    };
     persisted.Graphs.Add(new GraphWidget
     {
         Name = "Graph 1", X = 100, Y = 200, Width = 640, Height = 400,
-        Expressions = [new GraphExpression { Name = "f_1", Expression = "a*x^2", Color = "#7C3AED" }],
+        Expressions = [persistedFunction, persistedTransform],
         Sliders = [new GraphSlider { Name = "a", Value = 2 }]
     });
     persisted.ThreeDWorkspaces.Add(new ThreeDWidget
     {
         Name = "Space", Objects = [new ThreeDObject { Kind = ThreeDObjectKind.Plane, X2 = 0, Y2 = 1, Z2 = 0 }]
     });
-    persisted.StatisticsWorkspaces.Add(new StatisticsWidget { Data = "2,4,6", ChartKind = StatisticsChartKind.Histogram });
+    persisted.StatisticsWorkspaces.Add(new StatisticsWidget
+    {
+        Data = "2,20%\n4,30%\n6,50%", ChartKind = StatisticsChartKind.Table,
+        DataKind = StatisticsDataKind.Discrete, InputMode = StatisticsInputMode.RelativeFrequency
+    });
     persisted.CasCells.Add(new CasCell { Operation = "Factor", Input = "x^2-1", Output = "(x-1)(x+1)" });
     persisted.TextWidgets.Add(new TextWidget
     {
@@ -797,6 +1454,27 @@ try
     {
         Name = "Equation", Kind = TextWidgetKind.Equation,
         Text = @"\frac{x^2+1}{2}", X = 120, Y = 420, Width = 320, Height = 100
+    });
+    persisted.TextWidgets.Add(new TextWidget
+    {
+        Name = "Variation table 1", Kind = TextWidgetKind.VariationTable,
+        Text = "Variation table · f_1 · −∞ to +∞", X = 80, Y = 540, Width = 560, Height = 218,
+        VariationTable = new VariationTableData
+        {
+            GraphId = persisted.Graphs[0].Id, ExpressionId = persistedFunction.Id,
+            FunctionName = "f_1", Expression = "a*x^2", RangeStart = "−∞", RangeEnd = "+∞",
+            Boundaries =
+            [
+                new() { X = "−∞", RightLimit = "+∞" },
+                new() { X = "0", Value = "0", LeftLimit = "0", RightLimit = "0", IsDefined = true, IsStationary = true },
+                new() { X = "+∞", LeftLimit = "+∞" }
+            ],
+            Intervals =
+            [
+                new() { Direction = VariationDirection.Decreasing },
+                new() { Direction = VariationDirection.Increasing }
+            ]
+        }
     });
     const string assetKey = "sample.png";
     byte[] imageAsset = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -814,18 +1492,27 @@ try
         loaded.Document.Points.Count != 2 || !loaded.Document.Points[0].IsLocked ||
         loaded.Document.Geometry.Count != 1 || loaded.Document.Geometry[0].IsVisible ||
         !loaded.Document.Geometry[0].IsLocked ||
-        loaded.Document.Graphs.Count != 1 || loaded.Document.Graphs[0].Expressions.Count != 1 ||
+        loaded.Document.Graphs.Count != 1 || loaded.Document.Graphs[0].Expressions.Count != 2 ||
         loaded.Document.Graphs[0].Expressions[0].Name != "f_1" ||
+        loaded.Document.Graphs[0].Expressions[1].TransformKind != GraphTransformKind.Affine ||
+        loaded.Document.Graphs[0].Expressions[1].SourceExpressionId != persistedFunction.Id ||
+        loaded.Document.Graphs[0].Expressions[1].VerticalScale != 2 ||
         loaded.Document.Graphs[0].Sliders[0].Value != 2 ||
         loaded.Document.ThreeDWorkspaces.Count != 1 || loaded.Document.ThreeDWorkspaces[0].Objects.Count != 1 ||
-        loaded.Document.StatisticsWorkspaces.Count != 1 || loaded.Document.CasCells.Count != 1 ||
+        loaded.Document.StatisticsWorkspaces.Count != 1 ||
+        loaded.Document.StatisticsWorkspaces[0].DataKind != StatisticsDataKind.Discrete ||
+        loaded.Document.StatisticsWorkspaces[0].InputMode != StatisticsInputMode.RelativeFrequency ||
+        loaded.Document.StatisticsWorkspaces[0].ChartKind != StatisticsChartKind.Table ||
+        loaded.Document.CasCells.Count != 1 ||
         loaded.Document.PageLayoutVersion != 1 || loaded.Document.Pages.Count != 4 ||
         loaded.Document.Pages[1].SizeKind != PaperSizeKind.A5 ||
         loaded.Document.Pages[3].BackgroundSourcePage != 3 ||
-        loaded.Document.TextWidgets.Count != 2 || !loaded.Document.TextWidgets[0].IsBold ||
+        loaded.Document.TextWidgets.Count != 3 || !loaded.Document.TextWidgets[0].IsBold ||
         loaded.Document.TextWidgets[0].Kind != TextWidgetKind.ValueTable ||
         loaded.Document.TextWidgets[0].Name != "Value table 1" ||
         loaded.Document.TextWidgets[1].Kind != TextWidgetKind.Equation ||
+        loaded.Document.TextWidgets[2].VariationTable?.RangeStart != "−∞" ||
+        loaded.Document.TextWidgets[2].VariationTable?.Intervals[1].Direction != VariationDirection.Increasing ||
         loaded.Document.ImageWidgets.Count != 1 || loaded.Assets is null ||
         !loaded.Assets.TryGetValue(assetKey, out var loadedAsset) || !loadedAsset.SequenceEqual(imageAsset) ||
         !loaded.InkData.SequenceEqual(ink))

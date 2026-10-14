@@ -7,7 +7,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using MathNote.Domain;
 using Microsoft.Win32;
-using WpfMath.Controls;
 
 namespace MathNote.Desktop;
 
@@ -51,21 +50,25 @@ public partial class MainWindow
         {
             bool ghosted = !widget.IsVisible;
             if (ghosted && _tool != ToolMode.ShowHideObject) continue;
-            AddCanvasChild(new Border
+            AddForegroundChild(new Border
             {
                 Width = widget.Width, Height = widget.Height,
-                Padding = widget.Kind == TextWidgetKind.ValueTable
+                Padding = widget.Kind == TextWidgetKind.VariationTable
+                    ? new Thickness(0)
+                    : widget.Kind == TextWidgetKind.ValueTable
                     ? new Thickness(12, 10, 12, 10)
                     : widget.Kind == TextWidgetKind.Equation ? new Thickness(14, 10, 14, 10)
                     : new Thickness(8, 5, 8, 5),
-                Background = BrushOf(widget.BackgroundColor, widget.Opacity),
+                Background = widget.Kind == TextWidgetKind.VariationTable
+                    ? Brushes.Transparent : BrushOf(widget.BackgroundColor, widget.Opacity),
                 BorderBrush = _selectedTextWidgetId == widget.Id
                     ? BrushOf("#4F46E5")
                     : widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? BrushOf("#CBD5E1") : Brushes.Transparent,
                 BorderThickness = new Thickness(_selectedTextWidgetId == widget.Id
                     ? 2 : widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? 1 : 0),
-                CornerRadius = new CornerRadius(widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? 10 : 5),
+                CornerRadius = new CornerRadius(widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.VariationTable or TextWidgetKind.Equation ? 10 : 5),
                 Opacity = widget.Opacity * (ghosted ? 0.2 : 1),
+                ClipToBounds = widget.Kind == TextWidgetKind.VariationTable,
                 IsHitTestVisible = false,
                 Child = CreateTextWidgetContent(widget)
             }, widget.X, widget.Y);
@@ -76,11 +79,13 @@ public partial class MainWindow
 
     private static FrameworkElement CreateTextWidgetContent(TextWidget widget)
     {
+        if (widget.Kind == TextWidgetKind.VariationTable && widget.VariationTable is { } variationTable)
+            return new VariationTableControl(variationTable);
         if (widget.Kind == TextWidgetKind.Equation)
         {
             try
             {
-                return new FormulaControl
+                return new AlignedFormulaControl
                 {
                     Formula = EquationLatexCompatibility.ForRenderer(widget.Text),
                     Scale = widget.FontSize,
@@ -103,7 +108,7 @@ public partial class MainWindow
         return new TextBlock
         {
             Text = widget.Text, TextWrapping = TextWrapping.Wrap,
-            FontFamily = new FontFamily(widget.Kind == TextWidgetKind.ValueTable ? "Cascadia Mono" : widget.FontFamily),
+            FontFamily = new FontFamily(widget.Kind is TextWidgetKind.ValueTable or TextWidgetKind.VariationTable ? "Cascadia Mono" : widget.FontFamily),
             FontSize = widget.FontSize,
             FontWeight = widget.IsBold ? FontWeights.Bold : FontWeights.Normal,
             FontStyle = widget.IsItalic ? FontStyles.Italic : FontStyles.Normal,
@@ -111,7 +116,7 @@ public partial class MainWindow
         };
     }
 
-    private void RenderElementResizeHandle(double x, double y) => AddCanvasChild(new Rectangle
+    private void RenderElementResizeHandle(double x, double y) => AddForegroundChild(new Rectangle
     {
         Width = 12, Height = 12, RadiusX = 2, RadiusY = 2,
         Fill = Brushes.White, Stroke = BrushOf("#4F46E5"), StrokeThickness = 2,
@@ -197,7 +202,14 @@ public partial class MainWindow
                 break;
             case NotebookElementDrag.ResizeText:
                 if (_document.TextWidgets.FirstOrDefault(value => value.Id == _selectedTextWidgetId) is { } resizeText)
-                { int page = PageIndexForY(resizeText.Y); resizeText.Width = System.Math.Clamp(_elementStartWidth + delta.X, 80, PageWidth - resizeText.X); resizeText.Height = System.Math.Clamp(_elementStartHeight + delta.Y, 44, PageHeightAt(page) - (resizeText.Y - PageTop(page))); }
+                {
+                    int page = PageIndexForY(resizeText.Y);
+                    double minimumWidth = resizeText.Kind == TextWidgetKind.VariationTable ? 360 : 80;
+                    double minimumHeight = resizeText.Kind == TextWidgetKind.VariationTable ? 180 : 44;
+                    resizeText.Width = System.Math.Clamp(_elementStartWidth + delta.X, minimumWidth, PageWidth - resizeText.X);
+                    resizeText.Height = System.Math.Clamp(_elementStartHeight + delta.Y, minimumHeight,
+                        PageHeightAt(page) - (resizeText.Y - PageTop(page)));
+                }
                 break;
             case NotebookElementDrag.MoveImage:
                 if (_document.ImageWidgets.FirstOrDefault(value => value.Id == _selectedImageWidgetId) is { } image)
@@ -266,8 +278,15 @@ public partial class MainWindow
         _selectedImageWidgetId = image?.Id;
         var menu = new ContextMenu();
         if (text is not null)
-            menu.Items.Add(MenuAction(text.Kind == TextWidgetKind.Equation ? "Edit equation…" : "Edit text…",
-                () => EditTextWidget(text)));
+        {
+            string editLabel = text.Kind switch
+            {
+                TextWidgetKind.Equation => "Edit equation…",
+                TextWidgetKind.VariationTable => "Edit variation range…",
+                _ => "Edit text…"
+            };
+            menu.Items.Add(MenuAction(editLabel, () => EditTextWidget(text)));
+        }
         bool locked = text?.IsLocked ?? image!.IsLocked;
         menu.Items.Add(MenuAction(locked ? "Unlock" : "Lock", () =>
         {
@@ -302,9 +321,12 @@ public partial class MainWindow
     private void EditTextWidget(TextWidget widget)
     {
         if (widget.IsLocked) return;
-        bool accepted = widget.Kind == TextWidgetKind.Equation
-            ? ShowEquationEditor(widget, false)
-            : ShowTextEditor(widget, false);
+        bool accepted = widget.Kind switch
+        {
+            TextWidgetKind.Equation => ShowEquationEditor(widget, false),
+            TextWidgetKind.VariationTable when widget.VariationTable is not null => ShowVariationTableEditor(widget),
+            _ => ShowTextEditor(widget, false)
+        };
         if (!accepted) return;
         RecordChange(); RenderNotebook();
     }

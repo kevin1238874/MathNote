@@ -21,6 +21,7 @@ public partial class MainWindow
     private bool _advancedOrbiting;
     private bool _advancedPanning;
     private bool _advancedResizing;
+    private bool _refreshingStatisticsEditor;
     private Point _advancedStart;
     private double _advancedX;
     private double _advancedY;
@@ -300,8 +301,21 @@ public partial class MainWindow
         try
         {
             string tag = (StatisticsKindCombo.SelectedItem as FrameworkElement)?.Tag?.ToString() ?? "Histogram";
-            widget.ChartKind = Enum.Parse<StatisticsChartKind>(tag);
-            widget.Data = StatisticsDataBox.Text;
+            string dataKindTag = (StatisticsDataKindCombo.SelectedItem as FrameworkElement)?.Tag?.ToString() ?? "Continuous";
+            string inputModeTag = (StatisticsInputModeCombo.SelectedItem as FrameworkElement)?.Tag?.ToString() ?? "Raw";
+            var chartKind = Enum.Parse<StatisticsChartKind>(tag);
+            var dataKind = Enum.Parse<StatisticsDataKind>(dataKindTag);
+            var inputMode = Enum.Parse<StatisticsInputMode>(inputModeTag);
+            var candidate = widget.Copy();
+            candidate.ChartKind = chartKind;
+            candidate.DataKind = dataKind;
+            candidate.InputMode = inputMode;
+            candidate.Data = StatisticsDataBox.Text;
+            _ = DescribeStatistics(candidate);
+            widget.ChartKind = chartKind;
+            widget.DataKind = dataKind;
+            widget.InputMode = inputMode;
+            widget.Data = candidate.Data;
             StatisticsSummaryText.Text = DescribeStatistics(widget);
             RefreshStatisticsTable(widget);
             RecordChange(); RenderNotebook();
@@ -313,14 +327,89 @@ public partial class MainWindow
     {
         var widget = SelectedStatistics;
         if (widget is null) { StatisticsSummaryText.Text = "Select or insert a statistics workspace."; return; }
-        StatisticsDataBox.Text = widget.Data;
-        for (int index = 0; index < StatisticsKindCombo.Items.Count; index++)
-            if ((StatisticsKindCombo.Items[index] as FrameworkElement)?.Tag?.ToString() == widget.ChartKind.ToString())
-                StatisticsKindCombo.SelectedIndex = index;
-        try { StatisticsSummaryText.Text = DescribeStatistics(widget); }
-        catch (Exception exception) { StatisticsSummaryText.Text = exception.Message; }
-        RefreshStatisticsTable(widget);
+        _refreshingStatisticsEditor = true;
+        try
+        {
+            SelectComboTag(StatisticsDataKindCombo, widget.DataKind.ToString());
+            SelectComboTag(StatisticsInputModeCombo, widget.InputMode.ToString());
+            RefreshStatisticsModeControls(widget.ChartKind);
+            StatisticsDataBox.Text = widget.Data;
+            try { StatisticsSummaryText.Text = DescribeStatistics(widget); }
+            catch (Exception exception) { StatisticsSummaryText.Text = exception.Message; }
+            RefreshStatisticsTable(widget);
+        }
+        finally { _refreshingStatisticsEditor = false; }
     }
+
+    private void StatisticsMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_refreshingStatisticsEditor || StatisticsKindCombo is null || StatisticsInputHint is null) return;
+        RefreshStatisticsModeControls();
+    }
+
+    private void RefreshStatisticsModeControls(StatisticsChartKind? preferred = null)
+    {
+        if (StatisticsDataKindCombo is null || StatisticsInputModeCombo is null ||
+            StatisticsKindCombo is null || StatisticsInputHint is null) return;
+        bool continuous = (StatisticsDataKindCombo.SelectedItem as FrameworkElement)?.Tag?.ToString() != "Discrete";
+        string inputMode = (StatisticsInputModeCombo.SelectedItem as FrameworkElement)?.Tag?.ToString() ?? "Raw";
+        string? previous = preferred?.ToString() ??
+            (StatisticsKindCombo.SelectedItem as FrameworkElement)?.Tag?.ToString();
+        var choices = continuous
+            ? new (string Label, StatisticsChartKind Kind)[]
+            {
+                ("Frequency table", StatisticsChartKind.Table), ("Histogram", StatisticsChartKind.Histogram),
+                ("Frequency polygon", StatisticsChartKind.FrequencyPolygon),
+                ("Cumulative frequency curve", StatisticsChartKind.CumulativeCurve),
+                ("Box plot", StatisticsChartKind.BoxPlot), ("Scatter + regression", StatisticsChartKind.Scatter),
+                ("Normal distribution", StatisticsChartKind.NormalDistribution)
+            }
+            : new (string Label, StatisticsChartKind Kind)[]
+            {
+                ("Frequency table", StatisticsChartKind.Table), ("Bar chart", StatisticsChartKind.BarChart),
+                ("Frequency polygon", StatisticsChartKind.FrequencyPolygon),
+                ("Cumulative frequency curve", StatisticsChartKind.CumulativeCurve),
+                ("Box plot", StatisticsChartKind.BoxPlot), ("Scatter + regression", StatisticsChartKind.Scatter),
+                ("Binomial distribution", StatisticsChartKind.BinomialDistribution)
+            };
+        StatisticsKindCombo.Items.Clear();
+        foreach (var choice in choices)
+            StatisticsKindCombo.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice.Kind.ToString() });
+        SelectComboTag(StatisticsKindCombo, choices.Any(choice => choice.Kind.ToString() == previous)
+            ? previous! : choices[0].Kind.ToString());
+
+        StatisticsInputHint.Text = inputMode switch
+        {
+            "Frequency" when continuous => "One class per line: lower bound, upper bound, count. Example: 0, 10, 4",
+            "RelativeFrequency" when continuous => "One class per line: lower bound, upper bound, relative frequency. Decimals or percentages are accepted; the total must be 100%.",
+            "Frequency" => "One value per line: value, count. Example: 2, 5",
+            "RelativeFrequency" => "One value per line: value, relative frequency. Example: 2, 25%. The total must be 100%.",
+            _ when continuous => "Enter raw measurements separated by commas, spaces or new lines. MathNote groups them into classes automatically.",
+            _ => "Enter raw discrete observations separated by commas, spaces or new lines. Repeated values are counted automatically."
+        };
+    }
+
+    private static void SelectComboTag(ComboBox combo, string tag)
+    {
+        for (int index = 0; index < combo.Items.Count; index++)
+            if ((combo.Items[index] as FrameworkElement)?.Tag?.ToString() == tag)
+            {
+                combo.SelectedIndex = index;
+                return;
+            }
+        if (combo.Items.Count > 0) combo.SelectedIndex = 0;
+    }
+
+    private static FrequencyTable BuildStatisticsTable(StatisticsWidget widget) =>
+        StatisticsService.BuildFrequencyTable(widget.Data,
+            widget.DataKind == StatisticsDataKind.Continuous
+                ? StatisticalDataKind.Continuous : StatisticalDataKind.Discrete,
+            widget.InputMode switch
+            {
+                StatisticsInputMode.Frequency => StatisticalInputMode.Frequency,
+                StatisticsInputMode.RelativeFrequency => StatisticalInputMode.RelativeFrequency,
+                _ => StatisticalInputMode.Raw
+            });
 
     private void RefreshStatisticsTable(StatisticsWidget widget)
     {
@@ -333,14 +422,68 @@ public partial class MainWindow
                 foreach (var pair in StatisticsService.ParsePairs(widget.Data).Take(80))
                     StatisticsDataRows.Children.Add(new TextBlock { Text = $"{index++,3}   x={pair.X,10:0.####}   y={pair.Y,10:0.####}", FontFamily = new FontFamily("Consolas") });
             }
+            else if (widget.ChartKind is StatisticsChartKind.NormalDistribution or StatisticsChartKind.BinomialDistribution)
+            {
+                StatisticsDataRows.Children.Add(new TextBlock
+                {
+                    Text = widget.ChartKind == StatisticsChartKind.NormalDistribution
+                        ? "Parameters: mean, standard deviation" : "Parameters: trial count, success probability",
+                    Foreground = BrushOf("#64748B"), Margin = new Thickness(4)
+                });
+            }
             else
             {
-                int index = 1;
-                foreach (double value in StatisticsService.ParseSeries(widget.Data).Take(120))
-                    StatisticsDataRows.Children.Add(new TextBlock { Text = $"{index++,3}   {value:0.######}", FontFamily = new FontFamily("Consolas") });
+                FrequencyTable table = BuildStatisticsTable(widget);
+                StatisticsDataRows.Children.Add(CreateFrequencyTableGrid(table));
             }
         }
-        catch { }
+        catch (Exception exception)
+        {
+            StatisticsDataRows.Children.Add(new TextBlock
+            {
+                Text = exception.Message, Foreground = BrushOf("#B42318"),
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4)
+            });
+        }
+    }
+
+    private static Grid CreateFrequencyTableGrid(FrequencyTable table)
+    {
+        var grid = new Grid { Background = Brushes.White };
+        string[] headers = [table.DataKind == StatisticalDataKind.Continuous ? "Class" : "Value", "Centre", "nᵢ", "fᵢ", "Nᵢ", "Fᵢ"];
+        double[] widths = [126, 72, 58, 72, 58, 76];
+        foreach (double value in widths) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(value) });
+        for (int row = 0; row <= table.Rows.Count; row++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        static string N(double value) => value.ToString("0.######", CultureInfo.CurrentCulture);
+        void Cell(string text, int row, int column, bool header = false)
+        {
+            var border = new Border
+            {
+                BorderBrush = BrushOf("#E2E8F0"), BorderThickness = new Thickness(.5),
+                Background = header ? BrushOf("#F1F5F9") : row % 2 == 0 ? BrushOf("#FAFCFF") : Brushes.White,
+                Padding = new Thickness(7, 5, 7, 5),
+                Child = new TextBlock
+                {
+                    Text = text, FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = BrushOf(header ? "#334155" : "#0F172A"), TextAlignment = TextAlignment.Right
+                }
+            };
+            Grid.SetRow(border, row); Grid.SetColumn(border, column); grid.Children.Add(border);
+        }
+        for (int column = 0; column < headers.Length; column++) Cell(headers[column], 0, column, true);
+        for (int index = 0; index < table.Rows.Count; index++)
+        {
+            FrequencyTableRow value = table.Rows[index];
+            int row = index + 1;
+            Cell(value.IsInterval ? $"[{N(value.LowerBound)}; {N(value.UpperBound)}{(index == table.Rows.Count - 1 ? "]" : "[")}" : N(value.LowerBound), row, 0);
+            Cell(N(value.Centre), row, 1);
+            Cell(value.Frequency is double frequency ? N(frequency) : "—", row, 2);
+            Cell(value.RelativeFrequency.ToString("P2", CultureInfo.CurrentCulture), row, 3);
+            Cell(value.CumulativeFrequency is double cumulative ? N(cumulative) : "—", row, 4);
+            Cell(value.CumulativeRelativeFrequency.ToString("P2", CultureInfo.CurrentCulture), row, 5);
+        }
+        return grid;
     }
 
     private static string DescribeStatistics(StatisticsWidget widget)
@@ -362,8 +505,14 @@ public partial class MainWindow
             int n = (int)values[0]; double p = values.Count > 1 ? values[1] : 0.5;
             return $"Binomial distribution · n = {n} · p = {p:0.####} · mean = {n * p:0.####} · variance = {n * p * (1 - p):0.####}";
         }
-        var summary = StatisticsService.Describe(StatisticsService.ParseSeries(widget.Data));
-        return $"n={summary.Count} · mean={summary.Mean:0.####} · median={summary.Median:0.####}\nmin={summary.Minimum:0.####} · Q1={summary.FirstQuartile:0.####} · Q3={summary.ThirdQuartile:0.####} · max={summary.Maximum:0.####}\nvariance={summary.Variance:0.####} · s={summary.StandardDeviation:0.####}";
+        FrequencyTable table = BuildStatisticsTable(widget);
+        WeightedStatistics summary = StatisticsService.Describe(table);
+        string count = summary.Count is double sampleCount
+            ? sampleCount.ToString("0.####", CultureInfo.CurrentCulture)
+            : "unknown from relative frequencies";
+        string approximation = table.DataKind == StatisticalDataKind.Continuous && table.RawValues.Count == 0
+            ? " · grouped-data estimates" : "";
+        return $"n={count} · mean={summary.Mean:0.####} · median={summary.Median:0.####}{approximation}\nmin={summary.Minimum:0.####} · Q1={summary.FirstQuartile:0.####} · Q3={summary.ThirdQuartile:0.####} · max={summary.Maximum:0.####}\nvariance={summary.Variance:0.####} · s={summary.StandardDeviation:0.####}";
     }
 
     private void DeleteStatistics_Click(object sender, RoutedEventArgs e)
@@ -577,17 +726,17 @@ public partial class MainWindow
             switch (widget.ChartKind)
             {
                 case StatisticsChartKind.Histogram:
-                    Axis(); var bins = StatisticsService.Histogram(StatisticsService.ParseSeries(widget.Data));
-                    int max = System.Math.Max(1, bins.Max(value => value.Count)); double bw = (w - margin - 20) / bins.Count;
-                    for (int i = 0; i < bins.Count; i++)
-                    {
-                        double bh = (h - margin - 25) * bins[i].Count / max;
-                        var bar = new Rectangle { Width = System.Math.Max(1, bw - 2), Height = bh, Fill = BrushOf("#6366F1", .72), IsHitTestVisible = false };
-                        Canvas.SetLeft(bar, margin + i * bw + 1); Canvas.SetTop(bar, h - margin - bh); plot.Children.Add(bar);
-                    }
-                    break;
+                    Axis(); DrawFrequencyChart(plot, BuildStatisticsTable(widget), w, h, margin, StatisticsChartKind.Histogram); break;
+                case StatisticsChartKind.BarChart:
+                    Axis(); DrawFrequencyChart(plot, BuildStatisticsTable(widget), w, h, margin, StatisticsChartKind.BarChart); break;
+                case StatisticsChartKind.FrequencyPolygon:
+                    Axis(); DrawFrequencyChart(plot, BuildStatisticsTable(widget), w, h, margin, StatisticsChartKind.FrequencyPolygon); break;
+                case StatisticsChartKind.CumulativeCurve:
+                    Axis(); DrawFrequencyChart(plot, BuildStatisticsTable(widget), w, h, margin, StatisticsChartKind.CumulativeCurve); break;
+                case StatisticsChartKind.Table:
+                    DrawFrequencyTable(plot, BuildStatisticsTable(widget), w, h); break;
                 case StatisticsChartKind.BoxPlot:
-                    Axis(); DrawBoxPlot(plot, StatisticsService.Describe(StatisticsService.ParseSeries(widget.Data)), w, h); break;
+                    Axis(); DrawBoxPlot(plot, StatisticsService.Describe(BuildStatisticsTable(widget)), w, h); break;
                 case StatisticsChartKind.Scatter:
                     Axis(); DrawScatter(plot, StatisticsService.ParsePairs(widget.Data), w, h, margin); break;
                 case StatisticsChartKind.NormalDistribution:
@@ -604,7 +753,7 @@ public partial class MainWindow
         return root;
     }
 
-    private static void DrawBoxPlot(Canvas plot, DescriptiveStatistics s, double width, double height)
+    private static void DrawBoxPlot(Canvas plot, WeightedStatistics s, double width, double height)
     {
         double left = 42, right = width - 20, y = height / 2, range = System.Math.Max(1e-9, s.Maximum - s.Minimum);
         double X(double value) => left + (value - s.Minimum) / range * (right - left);
@@ -612,6 +761,138 @@ public partial class MainWindow
         var box = new Rectangle { Width = X(s.ThirdQuartile) - X(s.FirstQuartile), Height = 70, Fill = BrushOf("#6366F1", .18), Stroke = BrushOf("#4F46E5"), StrokeThickness = 2, IsHitTestVisible = false };
         Canvas.SetLeft(box, X(s.FirstQuartile)); Canvas.SetTop(box, y - 35); plot.Children.Add(box);
         foreach (double value in new[] { s.Minimum, s.Median, s.Maximum }) AddPlotLine(plot, X(value), y - 35, X(value), y + 35, "#4F46E5", 2);
+    }
+
+    private static void DrawFrequencyChart(Canvas plot, FrequencyTable table, double width, double height,
+        double margin, StatisticsChartKind kind)
+    {
+        if (table.Rows.Count == 0) return;
+        double leftValue = table.Rows.Min(row => row.LowerBound);
+        double rightValue = table.Rows.Max(row => row.UpperBound);
+        if (rightValue <= leftValue) { leftValue -= .5; rightValue += .5; }
+        double X(double value) => margin + (value - leftValue) / (rightValue - leftValue) * (width - margin - 20);
+        double availableHeight = height - margin - 25;
+
+        if (kind == StatisticsChartKind.CumulativeCurve)
+        {
+            var line = new Polyline { Stroke = BrushOf("#0F766E"), StrokeThickness = 2.5, IsHitTestVisible = false };
+            line.Points.Add(new Point(X(table.Rows[0].LowerBound), height - margin));
+            foreach (FrequencyTableRow row in table.Rows)
+                line.Points.Add(new Point(X(row.IsInterval ? row.UpperBound : row.LowerBound),
+                    height - margin - row.CumulativeRelativeFrequency * availableHeight));
+            plot.Children.Add(line);
+            foreach (Point point in line.Points)
+            {
+                var dot = new Ellipse { Width = 7, Height = 7, Fill = BrushOf("#0F766E"), IsHitTestVisible = false };
+                Canvas.SetLeft(dot, point.X - 3.5); Canvas.SetTop(dot, point.Y - 3.5); plot.Children.Add(dot);
+            }
+            return;
+        }
+
+        double Value(FrequencyTableRow row) => row.IsInterval
+            ? row.RelativeFrequency / System.Math.Max(1e-12, row.UpperBound - row.LowerBound)
+            : row.RelativeFrequency;
+        double maximum = System.Math.Max(1e-12, table.Rows.Max(Value));
+        if (kind == StatisticsChartKind.FrequencyPolygon)
+        {
+            var line = new Polyline { Stroke = BrushOf("#7C3AED"), StrokeThickness = 2.5, IsHitTestVisible = false };
+            foreach (FrequencyTableRow row in table.Rows)
+                line.Points.Add(new Point(X(row.Centre), height - margin - Value(row) / maximum * availableHeight));
+            plot.Children.Add(line);
+            foreach (Point point in line.Points)
+            {
+                var dot = new Ellipse { Width = 7, Height = 7, Fill = BrushOf("#7C3AED"), IsHitTestVisible = false };
+                Canvas.SetLeft(dot, point.X - 3.5); Canvas.SetTop(dot, point.Y - 3.5); plot.Children.Add(dot);
+            }
+            return;
+        }
+
+        double discreteWidth = (width - margin - 20) / table.Rows.Count;
+        for (int index = 0; index < table.Rows.Count; index++)
+        {
+            FrequencyTableRow row = table.Rows[index];
+            double barLeft = kind == StatisticsChartKind.Histogram ? X(row.LowerBound) : margin + index * discreteWidth + 3;
+            double barWidth = kind == StatisticsChartKind.Histogram
+                ? System.Math.Max(1, X(row.UpperBound) - X(row.LowerBound))
+                : System.Math.Max(2, discreteWidth - 6);
+            double barHeight = Value(row) / maximum * availableHeight;
+            var bar = new Rectangle
+            {
+                Width = barWidth, Height = barHeight, Fill = BrushOf("#6366F1", .72),
+                Stroke = kind == StatisticsChartKind.Histogram ? BrushOf("#4F46E5") : null,
+                StrokeThickness = kind == StatisticsChartKind.Histogram ? .8 : 0,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(bar, barLeft); Canvas.SetTop(bar, height - margin - barHeight); plot.Children.Add(bar);
+        }
+    }
+
+    private static void DrawFrequencyTable(Canvas plot, FrequencyTable table, double width, double height)
+    {
+        const double top = 12;
+        double rowHeight = 25;
+        int visibleRows = System.Math.Max(1, (int)((height - top - rowHeight) / rowHeight));
+        int count = System.Math.Min(visibleRows, table.Rows.Count);
+        double[] fractions = [.30, .14, .14, .20, .22];
+        string[] headers = [table.DataKind == StatisticalDataKind.Continuous ? "Class" : "Value", "nᵢ", "fᵢ", "Nᵢ", "Fᵢ"];
+        double x = 10;
+        for (int column = 0; column < headers.Length; column++)
+        {
+            double cellWidth = (width - 20) * fractions[column];
+            AddTableCell(plot, headers[column], x, top, cellWidth, rowHeight, true);
+            x += cellWidth;
+        }
+        static string N(double value) => value.ToString("0.###", CultureInfo.CurrentCulture);
+        for (int index = 0; index < count; index++)
+        {
+            FrequencyTableRow row = table.Rows[index];
+            string label = row.IsInterval ? $"[{N(row.LowerBound)}; {N(row.UpperBound)}{(index == table.Rows.Count - 1 ? "]" : "[")}" : N(row.LowerBound);
+            string[] cells =
+            [
+                label, row.Frequency is double frequency ? N(frequency) : "—",
+                row.RelativeFrequency.ToString("P1", CultureInfo.CurrentCulture),
+                row.CumulativeFrequency is double cumulative ? N(cumulative) : "—",
+                row.CumulativeRelativeFrequency.ToString("P1", CultureInfo.CurrentCulture)
+            ];
+            x = 10;
+            for (int column = 0; column < cells.Length; column++)
+            {
+                double cellWidth = (width - 20) * fractions[column];
+                AddTableCell(plot, cells[column], x, top + (index + 1) * rowHeight,
+                    cellWidth, rowHeight, false, index % 2 == 1);
+                x += cellWidth;
+            }
+        }
+        if (table.Rows.Count > count)
+        {
+            var more = new TextBlock
+            {
+                Text = $"+ {table.Rows.Count - count} more row(s) · open the Statistics panel to view all",
+                Foreground = BrushOf("#64748B"), FontSize = 10, IsHitTestVisible = false
+            };
+            Canvas.SetLeft(more, 12); Canvas.SetTop(more, height - 18); plot.Children.Add(more);
+        }
+    }
+
+    private static void AddTableCell(Canvas plot, string text, double x, double y,
+        double width, double height, bool header, bool alternate = false)
+    {
+        var border = new Border
+        {
+            Width = width, Height = height, BorderBrush = BrushOf("#E2E8F0"),
+            BorderThickness = new Thickness(.5),
+            Background = header ? BrushOf("#EEF2FF") : alternate ? BrushOf("#F8FAFC") : Brushes.White,
+            Padding = new Thickness(5, 3, 5, 3), IsHitTestVisible = false,
+            Child = new TextBlock
+            {
+                Text = text, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis,
+                FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = BrushOf(header ? "#3730A3" : "#0F172A"),
+                VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right,
+                IsHitTestVisible = false
+            }
+        };
+        Canvas.SetLeft(border, x); Canvas.SetTop(border, y); plot.Children.Add(border);
     }
 
     private static void DrawScatter(Canvas plot, IReadOnlyList<(double X, double Y)> points, double width, double height, double margin)

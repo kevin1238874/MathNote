@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Ink;
 using System.Windows.Media;
 using MathNote.Domain;
-using WpfMath.Controls;
 using WpfMath.Parsers;
 
 namespace MathNote.Desktop;
@@ -300,10 +299,11 @@ public partial class MainWindow
         };
         string selectedColor = widget.Color;
         double selectedSize = widget.FontSize;
-        var preview = new FormulaControl
+        var preview = new AlignedFormulaControl
         {
             Formula = "x", Scale = selectedSize, Foreground = BrushOf(selectedColor),
-            HorizontalAlignment = HorizontalAlignment.Center
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
         var previewHost = new Border
         {

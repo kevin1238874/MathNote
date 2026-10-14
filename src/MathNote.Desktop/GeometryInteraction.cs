@@ -238,11 +238,23 @@ public partial class MainWindow
     private void RenderNotebook()
     {
         Board.Children.Clear();
+        PaperLayer.Children.Clear();
+        ObjectLayer.Children.Clear();
+        PdfContrastLayer.Children.Clear();
+        ContentLayer.Children.Clear();
         if (_document is null) return;
         Board.Width = PageWidth;
         Board.Height = NotebookHeight();
         BoardHost.Width = Board.Width;
         BoardHost.Height = Board.Height;
+        PaperLayer.Width = Board.Width;
+        PaperLayer.Height = Board.Height;
+        ObjectLayer.Width = Board.Width;
+        ObjectLayer.Height = Board.Height;
+        PdfContrastLayer.Width = Board.Width;
+        PdfContrastLayer.Height = Board.Height;
+        ContentLayer.Width = Board.Width;
+        ContentLayer.Height = Board.Height;
         InkSelectionOverlay.Width = Board.Width;
         InkSelectionOverlay.Height = Board.Height;
         UpdateBoardScrollExtent();
@@ -256,7 +268,7 @@ public partial class MainWindow
             NotebookPage metadata = PageAt(page);
             PaperStyle pageStyle = metadata.PaperStyle;
             bool darkPaper = pageStyle == PaperStyle.Dark;
-            AddCanvasChild(new Rectangle
+            AddPaperChild(new Rectangle
             {
                 Width = PageWidth, Height = pageHeight,
                 Fill = PaperBackground(pageStyle),
@@ -267,26 +279,31 @@ public partial class MainWindow
                 _embeddedAssets.TryGetValue(metadata.BackgroundAssetKey!, out byte[]? backgroundBytes) &&
                 DecodePdfBackground(metadata.BackgroundAssetKey!, backgroundBytes) is { } background)
             {
-                AddCanvasChild(new Image
+                AddPaperChild(new Image
                 {
                     Source = background, Width = PageWidth, Height = pageHeight,
                     Stretch = Stretch.Fill, IsHitTestVisible = false, SnapsToDevicePixels = true
                 }, 0, top);
+                var pageArea = new Rect(0, top, PageWidth, pageHeight);
+                if (_tool == ToolMode.Highlighter || Board.Strokes.Any(stroke =>
+                        stroke.DrawingAttributes.IsHighlighter &&
+                        stroke.GetBounds().IntersectsWith(pageArea)))
+                    AddPdfContrastImage(background, top, pageHeight);
             }
             else if (pageStyle == PaperStyle.Ruled)
             {
                 for (double y = top + 54; y < top + pageHeight; y += 42)
-                    AddLine(0, y, PageWidth, y, BrushOf("#D7EAF8"), 1);
-                AddLine(76, top, 76, top + pageHeight, BrushOf("#F3C3C8"), 1.2);
+                    AddPaperLine(0, y, PageWidth, y, BrushOf("#D7EAF8"), 1);
+                AddPaperLine(76, top, 76, top + pageHeight, BrushOf("#F3C3C8"), 1.2);
             }
             else if (pageStyle == PaperStyle.Grid)
             {
                 for (double x = 30; x < PageWidth; x += 35)
-                    AddLine(x, top, x, top + pageHeight, BrushOf("#DCEAF5"), 0.8);
+                    AddPaperLine(x, top, x, top + pageHeight, BrushOf("#DCEAF5"), 0.8);
                 for (double y = top + 30; y < top + pageHeight; y += 35)
-                    AddLine(0, y, PageWidth, y, BrushOf("#DCEAF5"), 0.8);
+                    AddPaperLine(0, y, PageWidth, y, BrushOf("#DCEAF5"), 0.8);
             }
-            AddCanvasChild(new TextBlock
+            AddForegroundChild(new TextBlock
             {
                 Text = $"Page {page + 1}", FontSize = 11,
                 Foreground = BrushOf(darkPaper ? "#64748B" : "#94A3B8"), IsHitTestVisible = false
@@ -296,7 +313,7 @@ public partial class MainWindow
                 string source = string.IsNullOrWhiteSpace(metadata.BackgroundSourceName)
                     ? "Imported PDF" : metadata.BackgroundSourceName;
                 string sourcePage = metadata.BackgroundSourcePage is int number ? $" · source page {number}" : "";
-                AddCanvasChild(new Border
+                AddForegroundChild(new Border
                 {
                     Background = BrushOf("#FFFFFF", 0.94), BorderBrush = BrushOf("#D9E2EC"),
                     BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9),
@@ -373,9 +390,11 @@ public partial class MainWindow
             }, pos.X + point.LabelOffsetX, pos.Y + point.LabelOffsetY);
         }
         RenderNotebookElements();
+        AddObjectContrastImages();
         SyncObjectListSelection();
         RefreshPageList();
         UpdateInkSelectionHandles();
+        RefreshPdfContrastInk();
     }
 
     private static Brush PaperBackground(PaperStyle style)
@@ -404,9 +423,35 @@ public partial class MainWindow
     private void AddCanvasChild(UIElement element, double x, double y)
     {
         element.IsHitTestVisible = false; // Mouse always goes to InkCanvas tool dispatcher.
-        InkCanvas.SetLeft(element, x);
-        InkCanvas.SetTop(element, y);
-        Board.Children.Add(element);
+        Canvas.SetLeft(element, x);
+        Canvas.SetTop(element, y);
+        ObjectLayer.Children.Add(element);
+    }
+
+    private void AddForegroundChild(UIElement element, double x, double y)
+    {
+        element.IsHitTestVisible = false;
+        Canvas.SetLeft(element, x);
+        Canvas.SetTop(element, y);
+        ContentLayer.Children.Add(element);
+    }
+
+    private void AddPaperChild(UIElement element, double x, double y)
+    {
+        element.IsHitTestVisible = false;
+        Canvas.SetLeft(element, x);
+        Canvas.SetTop(element, y);
+        PaperLayer.Children.Add(element);
+    }
+
+    private void AddPaperLine(double x1, double y1, double x2, double y2,
+        Brush color, double width)
+    {
+        AddPaperChild(new Line
+        {
+            X1 = x1, Y1 = y1, X2 = x2, Y2 = y2,
+            Stroke = color, StrokeThickness = width, IsHitTestVisible = false
+        }, 0, 0);
     }
 
     private void AddLine(double x1, double y1, double x2, double y2,
@@ -1220,10 +1265,11 @@ public partial class MainWindow
             foreach (var text in _document.TextWidgets)
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
                     text.Id, false,
-                    text.Kind is TextWidgetKind.ValueTable or TextWidgetKind.Equation ? text.Name : text.Text.Replace('\n', ' ').Trim(),
+                    text.Kind is TextWidgetKind.ValueTable or TextWidgetKind.VariationTable or TextWidgetKind.Equation ? text.Name : text.Text.Replace('\n', ' ').Trim(),
                     text.Kind switch
                     {
                         TextWidgetKind.ValueTable => "Value table",
+                        TextWidgetKind.VariationTable => "Variation table",
                         TextWidgetKind.Equation => "Math equation",
                         _ => "Text box"
                     },
@@ -3074,9 +3120,9 @@ public partial class MainWindow
             StrokeDashArray = new DoubleCollection { 5, 3 },
             IsHitTestVisible = false
         };
-        InkCanvas.SetLeft(_marqueeVisual, location.X);
-        InkCanvas.SetTop(_marqueeVisual, location.Y);
-        Board.Children.Add(_marqueeVisual);
+        Canvas.SetLeft(_marqueeVisual, location.X);
+        Canvas.SetTop(_marqueeVisual, location.Y);
+        ContentLayer.Children.Add(_marqueeVisual);
         Board.CaptureMouse();
     }
 
@@ -3084,8 +3130,8 @@ public partial class MainWindow
     {
         if (_marqueeVisual is null) return;
         Rect area = SelectionRect(_marqueeStart, location);
-        InkCanvas.SetLeft(_marqueeVisual, area.Left);
-        InkCanvas.SetTop(_marqueeVisual, area.Top);
+        Canvas.SetLeft(_marqueeVisual, area.Left);
+        Canvas.SetTop(_marqueeVisual, area.Top);
         _marqueeVisual.Width = area.Width;
         _marqueeVisual.Height = area.Height;
     }
@@ -4142,6 +4188,7 @@ public partial class MainWindow
         }
         Board.Select(selected);
         Board.InvalidateVisual();
+        RefreshPdfContrastInk();
         RecordChange();
         _viewModel.StatusText = status;
     }

@@ -31,6 +31,27 @@ public partial class MainWindow : Window
     private const int MaximumPages = 80;
     private const int WmMouseHWheel = 0x020E;
     private static readonly Guid StrokePageIdProperty = new("7B34D019-8BA9-44A9-8F55-8C32D10D91E8");
+    private static readonly string[] PenPaletteColors =
+    [
+        "#111827", "#475569", "#94A3B8", "#FFFFFF", "#DC2626", "#F97316",
+        "#FACC15", "#84CC16", "#16A34A", "#0D9488", "#06B6D4", "#2563EB",
+        "#4F46E5", "#7C3AED", "#C026D3", "#DB2777", "#FDA4AF", "#FDBA74",
+        "#FEF08A", "#86EFAC", "#67E8F9", "#93C5FD", "#C4B5FD", "#F0ABFC"
+    ];
+    private static readonly string[] HighlighterPaletteColors =
+    [
+        "#94A3B8", "#CBD5E1", "#E2E8F0", "#FDE047", "#F87171", "#FB923C",
+        "#FACC15", "#A3E635", "#4ADE80", "#2DD4BF", "#22D3EE", "#60A5FA",
+        "#818CF8", "#A78BFA", "#E879F9", "#F472B6", "#FB7185", "#FDBA74",
+        "#FDE047", "#6EE7B7", "#67E8F9", "#7DD3FC", "#A5B4FC", "#F0ABFC"
+    ];
+    private static readonly string[] LegacyPastelHighlighterColors =
+    [
+        "#CBD5E1", "#E2E8F0", "#F1F5F9", "#FEFCE8", "#FECACA", "#FED7AA",
+        "#FDE68A", "#D9F99D", "#BBF7D0", "#99F6E4", "#A5F3FC", "#BFDBFE",
+        "#C7D2FE", "#DDD6FE", "#F5D0FE", "#FBCFE8", "#FECDD3", "#FFEDD5",
+        "#FEF9C3", "#D1FAE5", "#CFFAFE", "#DBEAFE", "#EDE9FE", "#FAE8FF"
+    ];
 
     private readonly NoteService _notes = new(new LocalNoteStore());
     private readonly MainViewModel _viewModel = new();
@@ -69,6 +90,8 @@ public partial class MainWindow : Window
     private ToolMode _insertGroupTool = ToolMode.Text;
     private Color _penColor = Color.FromRgb(31, 41, 55);
     private double _penWidth = 2.8;
+    private bool _penPressureEnabled = true;
+    private InkPressureProfile _penPressureProfile = InkPressureProfile.Balanced;
     private Color _highlighterColor = Color.FromRgb(250, 204, 21);
     private double _highlighterWidth = 16;
     private bool _restoring;
@@ -135,7 +158,18 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         BoardHost.RenderTransform = _scale;
         Board.Strokes.StrokesChanged += OnStrokesChanged;
-        Board.StrokeCollected += (_, args) => AssignStrokePage(args.Stroke);
+        Board.StrokeCollected += (_, args) =>
+        {
+            AssignStrokePage(args.Stroke);
+            RefreshPdfContrastInk();
+        };
+        Board.NativePressureChanged += (_, _) => QueuePdfContrastRefresh();
+        Board.PreviewMouseMove += (_, _) => QueuePdfContrastRefresh();
+        Board.PreviewStylusMove += (_, _) => QueuePdfContrastRefresh();
+        Board.NativeEraserInput += (_, args) =>
+        {
+            if (!args.InkWasErased) EraseGeometryAt(args.Position);
+        };
         Board.SelectionMoved += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
         Board.SelectionResized += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
         Board.SelectionResizing += Board_SelectionResizing;
@@ -158,6 +192,7 @@ public partial class MainWindow : Window
             RenderOptions.SetBitmapScalingMode(BoardHost, BitmapScalingMode.HighQuality);
             RefreshPageList(CurrentPageIndex());
         };
+        LoadInkPreferences();
         ApplyDefaultToolbarWorkspace();
         _autosave.Start();
         App.TraceStartup("MainWindow constructor complete");
@@ -234,6 +269,7 @@ public partial class MainWindow : Window
                     ? text.Kind switch
                     {
                         TextWidgetKind.ValueTable => "Value table",
+                        TextWidgetKind.VariationTable => "Variation table",
                         TextWidgetKind.Equation => "Equation",
                         _ => "Text"
                     }
@@ -272,6 +308,17 @@ public partial class MainWindow : Window
                     expression.Color = string.IsNullOrWhiteSpace(expression.Color)
                         ? GraphPalette[index % GraphPalette.Length]
                         : expression.Color;
+                    if (!Enum.IsDefined(expression.TransformKind)) expression.TransformKind = GraphTransformKind.None;
+                    if (!double.IsFinite(expression.HorizontalShift)) expression.HorizontalShift = 0;
+                    if (!double.IsFinite(expression.VerticalShift)) expression.VerticalShift = 0;
+                    if (!double.IsFinite(expression.HorizontalScale) || expression.HorizontalScale == 0) expression.HorizontalScale = 1;
+                    if (!double.IsFinite(expression.VerticalScale)) expression.VerticalScale = 1;
+                    if (expression.TransformKind != GraphTransformKind.None &&
+                        !graph.Expressions.Any(value => value.Id == expression.SourceExpressionId))
+                        expression.TransformKind = GraphTransformKind.None;
+                    if (expression.TransformKind == GraphTransformKind.Composition &&
+                        !graph.Expressions.Any(value => value.Id == expression.InnerExpressionId))
+                        expression.TransformKind = GraphTransformKind.None;
                 }
                 EnsureGraphExpressionNames(graph);
             }
@@ -295,6 +342,9 @@ public partial class MainWindow : Window
             {
                 widget.Name = string.IsNullOrWhiteSpace(widget.Name) ? "Statistics" : widget.Name;
                 widget.Data ??= "1, 2, 2, 3, 4, 5";
+                if (!Enum.IsDefined(widget.ChartKind)) widget.ChartKind = StatisticsChartKind.Table;
+                if (!Enum.IsDefined(widget.DataKind)) widget.DataKind = StatisticsDataKind.Continuous;
+                if (!Enum.IsDefined(widget.InputMode)) widget.InputMode = StatisticsInputMode.Raw;
                 widget.Width = System.Math.Clamp(widget.Width <= 0 ? 600 : widget.Width, 320, PageWidth);
                 widget.Height = System.Math.Clamp(widget.Height <= 0 ? 390 : widget.Height, 240, 900);
             }
@@ -446,6 +496,7 @@ public partial class MainWindow : Window
         Board.Strokes = collection;
         foreach (Stroke stroke in Board.Strokes) AssignStrokePage(stroke);
         Board.Strokes.StrokesChanged += OnStrokesChanged;
+        RefreshPdfContrastInk();
     }
 
     private void AssignStrokePage(Stroke stroke, int? requestedPage = null)
@@ -505,6 +556,7 @@ public partial class MainWindow : Window
     private void OnStrokesChanged(object? sender, StrokeCollectionChangedEventArgs e)
     {
         foreach (Stroke stroke in e.Added) AssignStrokePage(stroke);
+        RefreshPdfContrastInk();
         if (_regionEraseGesture)
         {
             _regionEraseChanged = true;
@@ -826,7 +878,7 @@ public partial class MainWindow : Window
         await Safely(async () =>
         {
             await SaveCurrentAsync();
-            Board.UpdateLayout();
+            BoardHost.UpdateLayout();
             var pages = new List<PdfPageExporter.ExportPage>();
             try
             {
@@ -834,7 +886,7 @@ public partial class MainWindow : Window
                 {
                     _forcedPdfBackgroundPage = p;
                     RenderNotebook();
-                    Board.UpdateLayout();
+                    BoardHost.UpdateLayout();
                     // Draw only this physical page, not the gaps between note pages.
                     double top = PageTop(p);
                     double pageHeight = PageHeightAt(p);
@@ -873,21 +925,32 @@ public partial class MainWindow : Window
         var visual = new DrawingVisual();
         using (DrawingContext context = visual.RenderOpen())
         {
-            var brush = new VisualBrush(Board)
-            {
-                ViewboxUnits = BrushMappingMode.Absolute,
-                Viewbox = new Rect(0, top, PageWidth, pageHeight),
-                ViewportUnits = BrushMappingMode.Absolute,
-                Viewport = new Rect(0, 0, pixelWidth, pixelHeight),
-                Stretch = Stretch.Fill
-            };
-            context.DrawRectangle(brush, null, new Rect(0, 0, pixelWidth, pixelHeight));
+            DrawPageLayers(context, top, pageHeight,
+                new Rect(0, 0, pixelWidth, pixelHeight));
         }
 
         var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
         bitmap.Freeze();
         return bitmap;
+    }
+
+    private void DrawPageLayers(
+        DrawingContext context, double top, double pageHeight, Rect target)
+    {
+        foreach (Visual layer in new Visual[]
+                 { PaperLayer, ObjectLayer, Board, PdfContrastLayer, ContentLayer })
+        {
+            var brush = new VisualBrush(layer)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(0, top, PageWidth, pageHeight),
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = target,
+                Stretch = Stretch.Fill
+            };
+            context.DrawRectangle(brush, null, target);
+        }
     }
 
     private IReadOnlyList<int>? PromptForPdfPages(int pageCount)
@@ -978,20 +1041,14 @@ public partial class MainWindow : Window
         try
         {
             RenderNotebook();
-            Board.UpdateLayout();
+            BoardHost.UpdateLayout();
             double top = PageTop(page);
             double pageHeight = PageHeightAt(page);
             var visual = new DrawingVisual();
             using (DrawingContext context = visual.RenderOpen())
             {
-                var brush = new VisualBrush(Board)
-                {
-                    ViewboxUnits = BrushMappingMode.Absolute,
-                    Viewbox = new Rect(0, top, PageWidth, pageHeight),
-                    ViewportUnits = BrushMappingMode.Absolute,
-                    Viewport = new Rect(0, 0, PageWidth, pageHeight), Stretch = Stretch.Fill
-                };
-                context.DrawRectangle(brush, null, new Rect(0, 0, PageWidth, pageHeight));
+                DrawPageLayers(context, top, pageHeight,
+                    new Rect(0, 0, PageWidth, pageHeight));
             }
             var bitmap = new RenderTargetBitmap((int)PageWidth, (int)System.Math.Round(pageHeight), 144, 144, PixelFormats.Pbgra32);
             bitmap.Render(visual); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -1349,6 +1406,8 @@ public partial class MainWindow : Window
         attrs.Width = highlighter ? _highlighterWidth : _penWidth;
         attrs.Height = highlighter ? _highlighterWidth : _penWidth;
         attrs.FitToCurve = true;
+        attrs.IgnorePressure = highlighter || !_penPressureEnabled;
+        Board.ConfigurePressure(!highlighter && _penPressureEnabled, _penPressureProfile);
         Board.DefaultDrawingAttributes = attrs;
         UpdateInkToolVisuals();
     }
@@ -2231,10 +2290,10 @@ public partial class MainWindow : Window
         string? requested = (sender as FrameworkElement)?.Tag as string;
         bool highlighter = string.Equals(requested, "Highlighter", StringComparison.OrdinalIgnoreCase) ||
                            requested is null && _tool == ToolMode.Highlighter;
-        Color selectedColor = highlighter ? _highlighterColor : _penColor;
+        Color selectedColor = highlighter ? NormalizeHighlighterColor(_highlighterColor) : _penColor;
         double selectedWidth = highlighter ? _highlighterWidth : _penWidth;
-        Color originalColor = selectedColor;
-        double originalWidth = selectedWidth;
+        bool selectedPressureEnabled = _penPressureEnabled;
+        InkPressureProfile selectedPressureProfile = _penPressureProfile;
         void PreviewInkStyle()
         {
             if (highlighter)
@@ -2246,19 +2305,22 @@ public partial class MainWindow : Window
             {
                 _penColor = selectedColor;
                 _penWidth = selectedWidth;
+                _penPressureEnabled = selectedPressureEnabled;
+                _penPressureProfile = selectedPressureProfile;
             }
             if ((_tool == ToolMode.Highlighter) == highlighter && _tool is ToolMode.Pen or ToolMode.Highlighter)
                 ApplyInkStyle();
             else
                 UpdateInkToolVisuals();
+            SaveInkPreferences();
+            _viewModel.StatusText = highlighter
+                ? $"Highlighter saved • {_highlighterWidth:0} px"
+                : _penPressureEnabled
+                    ? $"Pen saved • {_penWidth:0} px • {_penPressureProfile} pressure"
+                    : $"Pen saved • {_penWidth:0} px • uniform width";
         }
-        string[] colors =
-        [
-            "#111827", "#475569", "#94A3B8", "#FFFFFF", "#DC2626", "#F97316",
-            "#FACC15", "#84CC16", "#16A34A", "#0D9488", "#06B6D4", "#2563EB",
-            "#4F46E5", "#7C3AED", "#C026D3", "#DB2777", "#FDA4AF", "#FDBA74",
-            "#FEF08A", "#86EFAC", "#67E8F9", "#93C5FD", "#C4B5FD", "#F0ABFC"
-        ];
+        string[] colors = highlighter ? HighlighterPaletteColors : PenPaletteColors;
+        PressureAwareInkCanvas? pressureTest = null;
         var palette = new UniformGrid { Columns = 6, Margin = new Thickness(0, 10, 0, 18) };
         var swatches = new List<Button>();
         foreach (string hex in colors)
@@ -2280,6 +2342,7 @@ public partial class MainWindow : Window
                 foreach (var item in swatches)
                     item.BorderBrush = BrushOf(ReferenceEquals(item, swatch) ? "#4F46E5" : "#E2E8F0");
                 PreviewInkStyle();
+                UpdatePressureTest();
             };
             swatches.Add(swatch); palette.Children.Add(swatch);
         }
@@ -2294,48 +2357,259 @@ public partial class MainWindow : Window
             selectedWidth = thickness.Value;
             valueLabel.Text = $"{selectedWidth:0} px";
             PreviewInkStyle();
+            UpdatePressureTest();
         };
-        var ok = new Button { Content = "Apply", Width = 88, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
-        var cancel = new Button { Content = "Cancel", Width = 88, IsCancel = true };
+        var pressureEnabled = new CheckBox
+        {
+            Content = "Use pen pressure",
+            IsChecked = selectedPressureEnabled,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var pressureProfile = new ComboBox
+        {
+            Width = 150,
+            Height = 34,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            SelectedValuePath = "Tag"
+        };
+        pressureProfile.Items.Add(new ComboBoxItem { Content = "Soft", Tag = InkPressureProfile.Soft });
+        pressureProfile.Items.Add(new ComboBoxItem { Content = "Balanced", Tag = InkPressureProfile.Balanced });
+        pressureProfile.Items.Add(new ComboBoxItem { Content = "Firm", Tag = InkPressureProfile.Firm });
+        pressureProfile.SelectedValue = selectedPressureProfile;
+        pressureProfile.IsEnabled = selectedPressureEnabled;
+
+        pressureTest = new PressureAwareInkCanvas
+        {
+            Height = 104,
+            Background = BrushOf("#F8FAFC"),
+            EditingMode = InkCanvasEditingMode.Ink,
+            EditingModeInverted = InkCanvasEditingMode.EraseByStroke,
+            Cursor = Cursors.Pen
+        };
+        var pressureMeter = new ProgressBar
+        {
+            Minimum = 0, Maximum = 100, Height = 7,
+            Foreground = BrushOf("#4F46E5"), Background = BrushOf("#E2E8F0")
+        };
+        var pressureStatus = new TextBlock
+        {
+            Text = "Waiting for pen input…",
+            Foreground = BrushOf("#64748B"), FontSize = 11,
+            Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap
+        };
+        pressureStatus.Text = "Native Windows pen input ready • try a stroke";
+        double observedPressureMin = 1;
+        double observedPressureMax = 0;
+        string observedPressureSource = "unknown source";
+        void ReportPressure(StylusEventArgs args, bool beginStroke = false)
+        {
+            if (pressureTest.IsWintabPressureAvailable) return;
+            if (beginStroke)
+            {
+                observedPressureMin = 1;
+                observedPressureMax = 0;
+            }
+            try
+            {
+                StylusPointCollection points = args.GetStylusPoints(pressureTest);
+                if (points.Count == 0) return;
+                double pressure = points[^1].PressureFactor;
+                observedPressureMin = System.Math.Min(observedPressureMin, pressure);
+                observedPressureMax = System.Math.Max(observedPressureMax, pressure);
+                pressureMeter.Value = pressure * 100;
+                string device = args.StylusDevice?.Name ?? "Windows pen";
+                observedPressureSource = device;
+                pressureStatus.Text = $"Pressure {pressure * 100:0}% • {device}";
+            }
+            catch (InvalidOperationException)
+            {
+                pressureStatus.Text = "The pen packet became unavailable; try another stroke.";
+            }
+        }
+        pressureTest.PreviewStylusDown += (_, args) => ReportPressure(args, beginStroke: true);
+        pressureTest.PreviewStylusMove += (_, args) => ReportPressure(args);
+        pressureTest.PreviewStylusUp += (_, args) => ReportPressure(args);
+        pressureTest.NativePressureChanged += (_, args) =>
+        {
+            if (args.BeginsStroke)
+            {
+                observedPressureMin = 1;
+                observedPressureMax = 0;
+            }
+            double pressure = args.RawPressure;
+            observedPressureSource = args.Source;
+            observedPressureMin = System.Math.Min(observedPressureMin, pressure);
+            observedPressureMax = System.Math.Max(observedPressureMax, pressure);
+            pressureMeter.Value = pressure * 100;
+            pressureStatus.Text = $"Pressure {pressure * 100:0}% • {args.Source}";
+            if (!args.EndsStroke) return;
+            pressureStatus.Text = observedPressureMax - observedPressureMin < 0.035
+                ? $"Fixed pressure {observedPressureMax * 100:0}% • {observedPressureSource}"
+                : $"Pressure detected • {observedPressureMin * 100:0}%–{observedPressureMax * 100:0}% • {observedPressureSource}";
+        };
+        pressureTest.Loaded += (_, _) =>
+        {
+            pressureStatus.Text = pressureTest.IsWintabPressureAvailable
+                ? $"Wintab pressure ready • {pressureTest.WintabPressureLevels:N0} levels"
+                : "Windows Pointer pressure ready • try a stroke";
+        };
+        pressureTest.PreviewMouseLeftButtonDown += async (_, args) =>
+        {
+            if (args.StylusDevice is null && selectedPressureEnabled)
+            {
+                long mouseInputAt = Environment.TickCount64;
+                await Task.Delay(120);
+                if (pressureTest.LastDirectPenInputAt >= mouseInputAt - 40)
+                    return;
+                pressureMeter.Value = 0;
+                pressureStatus.Text =
+                    "Mouse-only input received • the driver did not send a pen packet for this stroke.";
+            }
+        };
+        pressureTest.StrokeCollected += (_, _) =>
+        {
+            if (!selectedPressureEnabled)
+            {
+                pressureStatus.Text = "Pressure is off • the stroke uses a uniform width.";
+                return;
+            }
+            if (observedPressureSource == "unknown source")
+            {
+                pressureMeter.Value = 0;
+                pressureStatus.Text =
+                    "Mouse-only input received • no pen-pressure packet was supplied by the driver.";
+                return;
+            }
+            if (observedPressureMax - observedPressureMin < 0.035)
+            {
+                pressureStatus.Text =
+                    $"Fixed pressure {observedPressureMax * 100:0}% • {observedPressureSource}";
+            }
+            else
+            {
+                pressureStatus.Text =
+                    $"Pressure detected • {observedPressureMin * 100:0}%–{observedPressureMax * 100:0}% • {observedPressureSource}";
+            }
+        };
+        void UpdatePressureTest()
+        {
+            if (pressureTest is null) return;
+            var attributes = pressureTest.DefaultDrawingAttributes.Clone();
+            attributes.Color = selectedColor;
+            attributes.Width = selectedWidth;
+            attributes.Height = selectedWidth;
+            attributes.FitToCurve = true;
+            attributes.IgnorePressure = !selectedPressureEnabled;
+            pressureTest.ConfigurePressure(selectedPressureEnabled, selectedPressureProfile);
+            pressureTest.DefaultDrawingAttributes = attributes;
+            foreach (Stroke stroke in pressureTest.Strokes)
+            {
+                DrawingAttributes strokeAttributes = stroke.DrawingAttributes.Clone();
+                strokeAttributes.Color = selectedColor;
+                strokeAttributes.Width = selectedWidth;
+                strokeAttributes.Height = selectedWidth;
+                strokeAttributes.FitToCurve = true;
+                strokeAttributes.IgnorePressure = !selectedPressureEnabled;
+                stroke.DrawingAttributes = strokeAttributes;
+            }
+        }
+        pressureEnabled.Checked += (_, _) =>
+        {
+            selectedPressureEnabled = true;
+            pressureProfile.IsEnabled = true;
+            PreviewInkStyle();
+            UpdatePressureTest();
+        };
+        pressureEnabled.Unchecked += (_, _) =>
+        {
+            selectedPressureEnabled = false;
+            pressureProfile.IsEnabled = false;
+            PreviewInkStyle();
+            UpdatePressureTest();
+        };
+        pressureProfile.SelectionChanged += (_, _) =>
+        {
+            if (pressureProfile.SelectedValue is not InkPressureProfile profile) return;
+            selectedPressureProfile = profile;
+            PreviewInkStyle();
+            UpdatePressureTest();
+        };
+        UpdatePressureTest();
+
         var dialog = new Window
         {
-            Owner = this, Title = highlighter ? "Highlighter settings" : "Pen settings", Width = 430, Height = 465,
+            Owner = this, Title = highlighter ? "Highlighter settings" : "Pen settings", Width = 470,
+            Height = highlighter ? 500 : 680,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = Brushes.White
         };
-        ok.Click += (_, _) => dialog.DialogResult = true;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
-        buttons.Children.Add(cancel); buttons.Children.Add(ok);
-        var root = new StackPanel { Margin = new Thickness(22) };
+        var root = new StackPanel { Margin = new Thickness(24) };
+        root.Children.Add(new TextBlock
+        {
+            Text = highlighter ? "Highlighter" : "Pen",
+            FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = highlighter
+                ? "Choose a stable translucent marker style. Changes save automatically."
+                : "Tune the pen for your handwriting and device. Changes save automatically.",
+            Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 3, 0, 18)
+        });
         root.Children.Add(new TextBlock { Text = highlighter ? "Highlighter colour" : "Pen colour", FontWeight = FontWeights.SemiBold, FontSize = 14 });
         root.Children.Add(palette);
         var thicknessHeader = new Grid();
         thicknessHeader.Children.Add(new TextBlock { Text = "Thickness", FontWeight = FontWeights.SemiBold, FontSize = 14 });
         thicknessHeader.Children.Add(valueLabel);
-        root.Children.Add(thicknessHeader); root.Children.Add(thickness); root.Children.Add(buttons);
-        dialog.Content = root;
-        if (dialog.ShowDialog() != true)
+        root.Children.Add(thicknessHeader); root.Children.Add(thickness);
+        if (!highlighter)
         {
-            selectedColor = originalColor;
-            selectedWidth = originalWidth;
-            PreviewInkStyle();
-            return;
+            var pressureHeader = new Grid { Margin = new Thickness(0, 20, 0, 0) };
+            pressureHeader.Children.Add(pressureEnabled);
+            pressureHeader.Children.Add(pressureProfile);
+            root.Children.Add(pressureHeader);
+            root.Children.Add(new TextBlock
+            {
+                Text = "Soft responds sooner to a light hand; Firm needs more force. Pressure changes stroke width in real time.",
+                TextWrapping = TextWrapping.Wrap, Foreground = BrushOf("#64748B"),
+                FontSize = 12, Margin = new Thickness(0, 7, 0, 10)
+            });
+            var testHeader = new Grid { Margin = new Thickness(0, 2, 0, 7) };
+            testHeader.Children.Add(new TextBlock
+            {
+                Text = "Try your pen", FontWeight = FontWeights.SemiBold, FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var clearTest = new Button
+            {
+                Content = "Clear", Width = 62, Height = 28,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            clearTest.Click += (_, _) => pressureTest.Strokes.Clear();
+            testHeader.Children.Add(clearTest);
+            root.Children.Add(testHeader);
+            root.Children.Add(new Border
+            {
+                BorderBrush = BrushOf("#CBD5E1"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = pressureTest
+            });
+            root.Children.Add(pressureMeter);
+            root.Children.Add(pressureStatus);
+            root.Children.Add(new TextBlock
+            {
+                Text = "Native Windows pen packets bypass the WPF driver parser. Mouse remains uniform; pen pressure varies from thin to thick.",
+                Foreground = BrushOf("#94A3B8"), FontSize = 11, Margin = new Thickness(0, 6, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
         }
-        if (highlighter)
+        dialog.Content = new ScrollViewer
         {
-            _highlighterColor = selectedColor;
-            _highlighterWidth = thickness.Value;
-            SetTool(ToolMode.Highlighter);
-            _viewModel.StatusText = $"Highlighter updated • {_highlighterWidth:0} px";
-        }
-        else
-        {
-            _penColor = selectedColor;
-            _penWidth = thickness.Value;
-            SetTool(ToolMode.Pen);
-            _viewModel.StatusText = $"Pen updated • {_penWidth:0} px";
-        }
-        ApplyInkStyle();
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = root
+        };
+        dialog.ShowDialog();
     }
 
     private void Undo_Click(object sender, RoutedEventArgs e) => Undo();
@@ -2604,7 +2878,11 @@ public partial class MainWindow : Window
         await Safely(SaveCurrentAsync);
         if (_dirty) return;
         _closing = true;
-        Close();
+        if (!IsVisible || System.Windows.Application.Current.Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (IsVisible) Close();
+        }, DispatcherPriority.Background);
     }
 
     private async Task Safely(Func<Task> action)

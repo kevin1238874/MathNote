@@ -559,7 +559,7 @@
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-select, Size=28}"
                                             ToolTip="Select ink" Tag="InkSelect" Click="Tool_Click" />
                                     <Button x:Name="NotePenSettingsButton" Style="{StaticResource ToolGroupButtonStyle}"
-                                            Width="48" MinWidth="48" ToolTip="Ink colour and thickness" Click="PenSettings_Click">
+                                            Width="48" MinWidth="48" ToolTip="Ink colour, thickness and pen pressure" Click="PenSettings_Click">
                                         <Grid Width="30" Height="30">
                                             <ContentControl Content="{local:ToolIcon Key=freehand-shape, Size=27}" />
                                             <Ellipse x:Name="InkSettingsColorIndicator" Width="10" Height="10"
@@ -589,7 +589,7 @@
                                             <MenuItem Header="Region eraser" Icon="{local:ToolIcon Key=ink-eraser}" Tag="RegionEraser" Click="Tool_Click" />
                                             <MenuItem Header="Select ink" Icon="{local:ToolIcon Key=ink-select}" Tag="InkSelect" Click="Tool_Click" />
                                             <Separator />
-                                            <MenuItem Header="Pen colour and thickness…" Icon="{local:ToolIcon Key=freehand-shape}"
+                                            <MenuItem Header="Pen colour, thickness and pressure…" Icon="{local:ToolIcon Key=freehand-shape}"
                                                       Tag="Pen" Click="PenSettings_Click" />
                                             <MenuItem Header="Highlighter colour and thickness…" Icon="{local:ToolIcon Key=highlighter}"
                                                       Tag="Highlighter" Click="PenSettings_Click" />
@@ -831,8 +831,13 @@
                             <Grid x:Name="BoardHost" Width="920" Height="1300" Margin="34,28,34,36"
                                   HorizontalAlignment="Left" VerticalAlignment="Top"
                                   RenderTransformOrigin="0,0">
-                                <InkCanvas x:Name="Board" Width="920" Height="1300"
-                                           Background="{StaticResource CanvasChromeBrush}"
+                                <Canvas x:Name="PaperLayer" Width="920" Height="1300"
+                                        Background="{StaticResource CanvasChromeBrush}"
+                                        IsHitTestVisible="False" />
+                                <Canvas x:Name="ObjectLayer" Width="920" Height="1300"
+                                        Background="{x:Null}" IsHitTestVisible="False" />
+                                <local:PressureAwareInkCanvas x:Name="Board" Width="920" Height="1300"
+                                           Background="Transparent"
                                            ForceCursor="True"
                                            EditingModeInverted="EraseByStroke"
                                            PreviewMouseLeftButtonDown="Board_PreviewMouseLeftButtonDown"
@@ -846,6 +851,10 @@
                                            PreviewStylusUp="Board_PreviewStylusUp"
                                            PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
                                            PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
+                                <Canvas x:Name="PdfContrastLayer" Width="920" Height="1300"
+                                        Background="{x:Null}" IsHitTestVisible="False" />
+                                <Canvas x:Name="ContentLayer" Width="920" Height="1300"
+                                        Background="{x:Null}" IsHitTestVisible="False" />
                                 <Canvas x:Name="InkSelectionOverlay" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="True" />
                             </Grid>
@@ -1011,6 +1020,9 @@
                                                 Margin="7,0,0,0" Click="AddGraphExpression_Click" />
                                     </Grid>
                                     <StackPanel x:Name="GraphExpressionRows" />
+                                    <Button Style="{StaticResource RoundedButtonStyle}" Content="Transform function…"
+                                            ToolTip="Create a linked translation, scale, reflection or composition"
+                                            HorizontalAlignment="Left" Margin="0,9,0,0" Click="GraphTransform_Click" />
                                     <Separator Margin="0,14" />
                                     <TextBlock Text="Parameters" FontWeight="SemiBold" FontSize="14" />
                                     <Grid Margin="0,8,0,8">
@@ -1041,6 +1053,8 @@
                                         <Button Style="{StaticResource RoundedButtonStyle}" Content="Inflections" Click="GraphInflections_Click" Visibility="Collapsed" />
                                         <Button Style="{StaticResource RoundedButtonStyle}" Content="Asymptotes" Click="GraphAsymptotes_Click" Visibility="Collapsed" />
                                         <Button Style="{StaticResource RoundedButtonStyle}" Content="Value table…" Click="GraphTable_Click" />
+                                        <Button Style="{StaticResource RoundedButtonStyle}" Content="Variation table…" Click="GraphVariationTable_Click"
+                                                ToolTip="Build a table from the sign of the derivative, stationary points and discontinuities" />
                                         <Button Style="{StaticResource RoundedButtonStyle}" Content="Clear results" Click="ClearGraphAnalysis_Click" Visibility="Collapsed" />
                                     </WrapPanel>
                                     <TextBlock x:Name="GraphAnalysisText" Text="Select an analysis tool."
@@ -1187,23 +1201,46 @@
                                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                                         <StackPanel Margin="8,12,8,20">
                                             <Button Style="{StaticResource RoundedButtonStyle}" Content="Insert statistics workspace" Click="InsertStatistics_Click" />
-                                            <ComboBox x:Name="StatisticsKindCombo" Height="36" Margin="0,10,0,7" SelectedIndex="0">
-                                                <ComboBoxItem Content="Histogram" Tag="Histogram"/><ComboBoxItem Content="Box plot" Tag="BoxPlot"/>
-                                                <ComboBoxItem Content="Scatter + regression" Tag="Scatter"/>
-                                                <ComboBoxItem Content="Normal distribution" Tag="NormalDistribution"/>
-                                                <ComboBoxItem Content="Binomial distribution" Tag="BinomialDistribution"/>
+                                            <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1"
+                                                    CornerRadius="10" Padding="10" Margin="0,10,0,8">
+                                                <TextBlock Text="Choose how your data is organised. MathNote will validate it and build the frequency table for you."
+                                                           Foreground="#3730A3" TextWrapping="Wrap" FontSize="12" />
+                                            </Border>
+                                            <TextBlock Text="Variable type" FontWeight="SemiBold" Margin="2,4,0,5" />
+                                            <ComboBox x:Name="StatisticsDataKindCombo" Height="36" SelectedIndex="1"
+                                                      SelectionChanged="StatisticsMode_Changed">
+                                                <ComboBoxItem Content="Discrete values" Tag="Discrete" />
+                                                <ComboBoxItem Content="Continuous measurements" Tag="Continuous" />
                                             </ComboBox>
-                                            <TextBox x:Name="StatisticsDataBox" Text="1, 2, 2, 3, 4, 5" Height="110"
+                                            <TextBlock Text="Input format" FontWeight="SemiBold" Margin="2,12,0,5" />
+                                            <ComboBox x:Name="StatisticsInputModeCombo" Height="36" SelectedIndex="0"
+                                                      SelectionChanged="StatisticsMode_Changed">
+                                                <ComboBoxItem Content="Raw observations" Tag="Raw" />
+                                                <ComboBoxItem Content="Frequency counts" Tag="Frequency" />
+                                                <ComboBoxItem Content="Relative frequency / percent" Tag="RelativeFrequency" />
+                                            </ComboBox>
+                                            <TextBlock Text="Visualisation" FontWeight="SemiBold" Margin="2,12,0,5" />
+                                            <ComboBox x:Name="StatisticsKindCombo" Height="36" SelectedIndex="0" />
+                                            <TextBlock x:Name="StatisticsInputHint" TextWrapping="Wrap"
+                                                       Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="2,9,2,5" />
+                                            <TextBox x:Name="StatisticsDataBox" Text="1, 2, 2, 3, 4, 5" Height="125"
                                                      AcceptsReturn="True" TextWrapping="Wrap"
-                                                     ToolTip="Series: comma-separated values. Scatter: one x,y pair per line." />
-                                            <Button Style="{StaticResource RoundedButtonStyle}" Content="Apply and analyse" Margin="0,8,0,4" Click="ApplyStatistics_Click" />
-                                            <TextBlock x:Name="StatisticsSummaryText" Text="Select or insert a statistics workspace."
-                                                       TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="2,7" />
-                                            <Expander Header="Data table" Margin="0,5,0,8">
-                                                <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto">
-                                                    <StackPanel x:Name="StatisticsDataRows" Margin="5,7" />
-                                                </ScrollViewer>
-                                            </Expander>
+                                                     VerticalScrollBarVisibility="Auto" />
+                                            <Button Style="{StaticResource RoundedButtonStyle}" Content="Apply and analyse"
+                                                    Margin="0,8,0,8" Click="ApplyStatistics_Click" />
+                                            <TabControl Margin="0,2,0,9">
+                                                <TabItem Header="Table">
+                                                    <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto"
+                                                                  HorizontalScrollBarVisibility="Auto">
+                                                        <StackPanel x:Name="StatisticsDataRows" Margin="6,8" />
+                                                    </ScrollViewer>
+                                                </TabItem>
+                                                <TabItem Header="Summary">
+                                                    <TextBlock x:Name="StatisticsSummaryText" Text="Select or insert a statistics workspace."
+                                                               TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                                                               Margin="10,9" />
+                                                </TabItem>
+                                            </TabControl>
                                             <WrapPanel>
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Export PNG" Click="ExportStatistics_Click" />
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Delete" Foreground="#B42318" Click="DeleteStatistics_Click" />

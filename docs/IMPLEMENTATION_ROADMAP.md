@@ -17,7 +17,7 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 4. Advanced mathematics and polish | Complete | Offline CAS, embedded 3D/statistics, advanced graph analysis/export and Windows release checks pass |
 | 5. Notebook authoring | Complete | Editable text/images, page navigation, selective export, clipboard paste and compact ink controls persist correctly |
 | 6. Ink and PDF | Complete | Imported PDFs can be annotated as notebook pages and the complete ink, equation and paper workflow persists and exports faithfully |
-| 7. Graph and advanced mathematics | Planned | Advanced 2D graphing, numerical analysis and solid 3D tools are correct, interactive, persisted and covered by mathematical regression tests |
+| 7. Graph, function transformations and statistics | In progress | Variation tables, dependable function transformations and guided statistical data workflows are correct, friendly, persisted and covered by mathematical regression tests |
 | 8. Architecture and performance | Planned | Large notebooks remain responsive after interaction modules, undo, migrations, recomputation and page rendering are made scalable and testable |
 | 9. Professional UI and UX | Planned | The complete app is responsive, accessible, themeable and reliable across mouse, keyboard, touch, stylus, HiDPI and multi-monitor use |
 | 10. QA and distribution | Planned | Automated UI/recovery/performance checks and a signed, checksummed, update-capable Windows release pipeline are production-ready |
@@ -314,36 +314,94 @@ Delivered:
   validation for background references, and regression coverage for recognition, PDF rendering,
   page metadata, equation objects and asset round-trips.
 
-## Phase 7 planned delivery — graph and advanced mathematics
+## Phase 7 delivery — graph, function transformations and statistics
 
-Phase 7 expands the mathematical engines and their dedicated workspaces. It delivers reliable
-capabilities first; Phase 11 later unifies their object/dependency lifecycle with geometry, and
-Phase 14 later completes the final function/CAS/statistics authoring experience.
+Phase 7 expands the mathematical engines and their dedicated workspaces. It delivers reliable,
+teachable workflows first; Phase 11 later unifies their object/dependency lifecycle with geometry,
+and Phase 14 later completes the final function/CAS/statistics authoring experience. Solid 3D is
+explicitly deferred until after the 2D graph, transformation and statistics work below is complete.
 
 - Add tangent and normal lines at a selected point or x-value, domain/range analysis with
   interval controls, a draggable trace point and a bounded numerical equation solver with
   convergence diagnostics instead of silent guesses.
-- Add function transformations for translation, reflection, scaling and composition while
-  retaining an explicit relationship to the source function. Parameters and transformed
-  expressions must persist and update deterministically.
+- Add a first-class variation-table workflow. The user chooses a function and interval, reviews
+  domain breaks and critical points, then inserts a modern editable table containing the x row,
+  derivative-sign row, monotonic arrows, extrema and finite values or one-sided-limit states.
+  A zero derivative alone must not be mislabeled as an extremum; discontinuities and uncertain
+  numerical results must be shown explicitly instead of connected or guessed.
+- Treat function transformations as a primary authoring workflow rather than a text shortcut.
+  Provide a friendly visual editor for horizontal/vertical translation, x/y reflection,
+  horizontal/vertical scaling and composition; show the generated expression and a live preview,
+  keep an explicit persisted relationship to the source function, and update transformed functions
+  deterministically when the source or parameters change. Include undo, validation, naming,
+  accessible keyboard navigation and clear explanations of transformation order.
+- Replace the statistics free-form input with a guided data-source UI. The user first chooses
+  discrete or continuous data, then raw observations, frequency counts or relative-frequency
+  input. Continuous grouped data supports class boundaries and unequal widths; relative
+  frequencies accept decimal or percent input and validate their total without silently normalizing
+  invalid rows.
+- Visualize statistical data as a real table, not console-like text. Depending on the selected
+  mode, show value or class interval, class centre, count, relative frequency, cumulative count,
+  cumulative relative frequency and percent. Invalid/missing cells remain visible with row-level
+  guidance. Offer appropriate chart choices (bar/stick, histogram with density for unequal class
+  widths, frequency polygon, cumulative curve, box plot and scatter plot) without offering
+  mathematically unsuitable combinations.
 - Complete data plotting and regression for multiple named series, configurable columns,
-  residuals, fit diagnostics and supported regression families. Invalid or missing cells must be
-  visible rather than coerced silently.
-- Upgrade the 3D workspace from wireframe-only presentation to hardware-accelerated solid
-  rendering with depth testing, lighting, surfaces, transparent-object ordering and a safe
-  software/wireframe fallback when the GPU path is unavailable.
-- Add editable standard polyhedra and general 3D construction/measurement operations, including
-  supported line/plane/surface intersections, angles, distances, areas and volumes. Each command
-  must state unsupported or non-unique cases explicitly.
+  residuals, fit diagnostics and supported regression families. Use a modern editor organized as
+  Data, Table, Chart and Summary views with live preview, useful examples, sensible defaults and
+  no modal error loop for ordinary input mistakes.
+- Defer hardware-accelerated solid 3D rendering, polyhedra and expanded 3D construction and
+  measurement to a later phase. Preserve and maintain the existing wireframe workspace only;
+  Phase 7 must not spend delivery time expanding item 4.
 - Keep graph and 3D camera navigation independent from notebook zoom, with pointer-centred zoom,
   predictable pan/orbit gestures and export output matching the visible workspace.
 - Add numerical regression tests for discontinuities, repeated roots, solver non-convergence,
-  transformation dependencies, regression datasets, degenerate 3D constructions and renderer
-  fallback. Heavy computation must be cancellable and must not block notebook input.
+  variation-sign changes, transformation dependencies, discrete/continuous frequency tables,
+  unequal-width histograms and regression datasets. Heavy computation must be cancellable and must
+  not block notebook input.
 
-Phase 7 exit condition: the advanced graph and 3D commands produce mathematically verified,
-persisted results; trace, solver, transformation, regression and solid-rendering workflows remain
-interactive; unsupported or ambiguous inputs fail safely with actionable feedback.
+Phase 7 execution order:
+
+1. Guided statistics data model, input UI, frequency/relative-frequency validation and table view.
+2. Function transformations with persisted dependencies and a polished visual editor.
+3. Variation tables plus tangent/normal, trace and bounded numerical solving for 2D graphs.
+4. Multi-series regression, residuals and fit diagnostics.
+5. Mathematical regression tests, accessibility review and interaction polish across all four
+   increments. Solid 3D remains deferred.
+
+Phase 7 exit condition: the advanced graph, function-transformation and statistics commands produce
+mathematically verified, persisted results; variation tables, trace, solver, transformation and
+regression workflows remain interactive and approachable; unsupported or ambiguous inputs fail
+safely with actionable, row-level feedback. Solid 3D is not part of this exit condition.
+
+Delivered so far:
+
+- Added the guided statistics source workflow for discrete/continuous data and raw,
+  frequency-count or relative-frequency input. The editor now has dedicated Table and Summary
+  views, validates percentages and grouped-class overlap, and offers mode-appropriate table,
+  bar, histogram, polygon, cumulative, box, scatter and distribution views. Unequal-width
+  histogram bars use relative-frequency density.
+- Added linked affine function transforms and composition. The visual editor explains
+  `a·f((x-h)/b)+k`, previews the relationship, validates names/scales, persists stable source IDs,
+  prevents broken deletion and resolves transformed functions in rendering, analysis and export.
+- Rebuilt the insertable variation table as a structured visual object instead of monospace text.
+  Its range defaults to `(-∞,+∞)` and remains editable; the renderer draws the `x`, `f′(x)` and
+  `f(x)` rows, sign cells, monotonic arrows, double discontinuity bars and separate one-sided
+  limits. Numerical analysis now distinguishes stationary and non-differentiable points, detects
+  denominator holes as well as vertical asymptotes and one-sided domains, and persists the result.
+  Regression coverage includes `x²`, `x³`, `|x|`, `sqrt(x-1)`, `1/x`, `(x+1)/(x+2)` and the
+  removable hole in `(x²-1)/(x-1)`.
+- Added real-time pressure-sensitive pen ink. A native `WM_POINTER` collector reads normalized
+  Windows pen packets before mouse promotion without enabling WPF's crash-prone optional pointer
+  parser; WPF stylus input remains as a fallback. Pen samples use Soft, Balanced and Firm response
+  curves; the live test pad shows the reported pressure percentage/range and calls out a
+  mouse-only or fixed-pressure driver path. Settings have no Apply/Cancel step: every colour,
+  thickness, pressure toggle and curve change saves immediately across launches. Mouse strokes
+  and the highlighter retain predictable uniform width, pressure data remains in native ISF, and
+  the existing keyboard/barrel-button/eraser-tip paths remain unchanged.
+- Remaining Phase 7 work is tangent/normal and trace/solver refinement, followed by multi-series
+  regression/residual diagnostics and a final accessibility/interaction pass. Expanded solid 3D
+  remains deferred as requested.
 
 ## Phase 8 planned delivery — architecture and performance
 
@@ -396,8 +454,8 @@ are bounded, and save/recovery never observes a partial transaction.
   must not require a pointing device.
 - Verify per-monitor HiDPI behaviour, mixed-DPI window movement, fractional scaling, minimum
   window sizes and multi-monitor restore so canvases, hit targets and popup positions stay aligned.
-- Refine touch and stylus input with palm rejection, barrel/right-button erasing, pressure where
-  supported, pointer capture recovery and conflict-free pinch, pan and two-finger horizontal
+- Refine touch and stylus input with palm rejection, tilt-aware brushes, pointer capture recovery
+  and conflict-free pinch, pan and two-finger horizontal
   scrolling. Mouse and touchpad gestures retain equivalent fallbacks.
 - Run task-based usability and accessibility checks across the library, editor and export flows;
   convert repeated interaction failures into regression checks where automation is practical.

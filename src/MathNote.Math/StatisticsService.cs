@@ -8,10 +8,165 @@ public sealed record DescriptiveStatistics(
 
 public sealed record HistogramBin(double Start, double End, int Count);
 public sealed record LinearRegression(double Slope, double Intercept, double RSquared);
+public enum StatisticalDataKind { Discrete, Continuous }
+public enum StatisticalInputMode { Raw, Frequency, RelativeFrequency }
+public sealed record FrequencyTableRow(
+    double LowerBound, double UpperBound, bool IsInterval, double Centre,
+    double? Frequency, double RelativeFrequency,
+    double? CumulativeFrequency, double CumulativeRelativeFrequency);
+public sealed record FrequencyTable(
+    StatisticalDataKind DataKind, StatisticalInputMode InputMode,
+    IReadOnlyList<FrequencyTableRow> Rows, bool FrequenciesKnown,
+    double TotalFrequency, IReadOnlyList<double> RawValues);
+public sealed record WeightedStatistics(
+    double? Count, double Mean, double Median, double Minimum, double Maximum,
+    double Variance, double StandardDeviation, double FirstQuartile, double ThirdQuartile);
 
 /// <summary>Deterministic, dependency-free statistics used by the embedded data workspace.</summary>
 public static class StatisticsService
 {
+    public static FrequencyTable BuildFrequencyTable(string text, StatisticalDataKind dataKind,
+        StatisticalInputMode inputMode, int? binCount = null)
+    {
+        if (inputMode == StatisticalInputMode.Raw)
+        {
+            IReadOnlyList<double> values = ParseSeries(text);
+            if (dataKind == StatisticalDataKind.Discrete)
+            {
+                var grouped = values.GroupBy(value => value).OrderBy(group => group.Key)
+                    .Select(group => (Lower: group.Key, Upper: group.Key, Weight: (double)group.Count()))
+                    .ToList();
+                return CreateFrequencyTable(dataKind, inputMode, grouped, true, values);
+            }
+            var bins = Histogram(values, binCount);
+            return CreateFrequencyTable(dataKind, inputMode,
+                bins.Select(bin => (bin.Start, bin.End, (double)bin.Count)).ToList(), true, values);
+        }
+
+        var parsed = new List<(double Lower, double Upper, double Weight)>();
+        foreach (string rawRow in SplitTableRows(text))
+        {
+            string[] cells = rawRow.Split([',', '\t', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            int expected = dataKind == StatisticalDataKind.Continuous ? 3 : 2;
+            if (cells.Length != expected)
+                throw new FormatException(dataKind == StatisticalDataKind.Continuous
+                    ? $"'{rawRow}' must contain: lower bound, upper bound, frequency."
+                    : $"'{rawRow}' must contain: value, frequency.");
+            double lower = ParseFinite(cells[0], "value or lower bound");
+            double upper = dataKind == StatisticalDataKind.Continuous
+                ? ParseFinite(cells[1], "upper bound") : lower;
+            if (dataKind == StatisticalDataKind.Continuous && !(upper > lower))
+                throw new FormatException($"Class [{lower}, {upper}] must have an upper bound greater than its lower bound.");
+            string weightCell = cells[^1];
+            double weight = inputMode == StatisticalInputMode.RelativeFrequency
+                ? ParseRelativeFrequency(weightCell) : ParseFinite(weightCell, "frequency");
+            if (weight < 0) throw new FormatException("Frequencies cannot be negative.");
+            if (inputMode == StatisticalInputMode.Frequency && System.Math.Abs(weight - System.Math.Round(weight)) > 1e-9)
+                throw new FormatException($"Frequency '{weightCell}' must be a whole count.");
+            parsed.Add((lower, upper, weight));
+        }
+        if (parsed.Count == 0) throw new FormatException("Enter at least one data row.");
+
+        parsed.Sort((first, second) => first.Lower.CompareTo(second.Lower));
+        if (dataKind == StatisticalDataKind.Discrete)
+        {
+            parsed = parsed.GroupBy(row => row.Lower).Select(group =>
+                (Lower: group.Key, Upper: group.Key, Weight: group.Sum(row => row.Weight)))
+                .OrderBy(row => row.Lower).ToList();
+        }
+        else
+        {
+            for (int index = 1; index < parsed.Count; index++)
+                if (parsed[index].Lower < parsed[index - 1].Upper - 1e-12)
+                    throw new FormatException(
+                        $"Classes [{parsed[index - 1].Lower}, {parsed[index - 1].Upper}) and " +
+                        $"[{parsed[index].Lower}, {parsed[index].Upper}) overlap.");
+        }
+
+        double total = parsed.Sum(row => row.Weight);
+        if (!(total > 0)) throw new FormatException("The total frequency must be greater than zero.");
+        if (inputMode == StatisticalInputMode.RelativeFrequency && System.Math.Abs(total - 1) > 0.0005)
+            throw new FormatException($"Relative frequencies total {total:P2}; they must total 100%. Values were not normalized.");
+        return CreateFrequencyTable(dataKind, inputMode, parsed,
+            inputMode == StatisticalInputMode.Frequency, []);
+    }
+
+    public static WeightedStatistics Describe(FrequencyTable table)
+    {
+        if (table.RawValues.Count > 0)
+        {
+            DescriptiveStatistics raw = Describe(table.RawValues);
+            return new WeightedStatistics(raw.Count, raw.Mean, raw.Median, raw.Minimum, raw.Maximum,
+                raw.Variance, raw.StandardDeviation, raw.FirstQuartile, raw.ThirdQuartile);
+        }
+        double total = table.Rows.Sum(row => row.RelativeFrequency);
+        if (!(total > 0)) throw new ArgumentException("At least one positive frequency is required.", nameof(table));
+        double mean = table.Rows.Sum(row => row.Centre * row.RelativeFrequency) / total;
+        double variance = table.Rows.Sum(row => row.RelativeFrequency *
+            (row.Centre - mean) * (row.Centre - mean)) / total;
+        double QuantileAt(double probability)
+        {
+            FrequencyTableRow row = table.Rows.FirstOrDefault(value =>
+                value.CumulativeRelativeFrequency + 1e-12 >= probability) ?? table.Rows[^1];
+            return row.Centre;
+        }
+        return new WeightedStatistics(table.FrequenciesKnown ? table.TotalFrequency : null,
+            mean, QuantileAt(.5), table.Rows[0].LowerBound, table.Rows[^1].UpperBound,
+            variance, System.Math.Sqrt(variance), QuantileAt(.25), QuantileAt(.75));
+    }
+
+    private static FrequencyTable CreateFrequencyTable(StatisticalDataKind dataKind,
+        StatisticalInputMode inputMode, IReadOnlyList<(double Lower, double Upper, double Weight)> values,
+        bool frequenciesKnown, IReadOnlyList<double> rawValues)
+    {
+        double total = values.Sum(value => value.Weight);
+        if (!(total > 0)) throw new FormatException("The total frequency must be greater than zero.");
+        double cumulativeWeight = 0;
+        var rows = new List<FrequencyTableRow>(values.Count);
+        foreach (var value in values)
+        {
+            cumulativeWeight += value.Weight;
+            double relative = value.Weight / total;
+            rows.Add(new FrequencyTableRow(value.Lower, value.Upper,
+                dataKind == StatisticalDataKind.Continuous, (value.Lower + value.Upper) / 2,
+                frequenciesKnown ? value.Weight : null, relative,
+                frequenciesKnown ? cumulativeWeight : null, cumulativeWeight / total));
+        }
+        return new FrequencyTable(dataKind, inputMode, rows, frequenciesKnown,
+            frequenciesKnown ? total : 1, rawValues);
+    }
+
+    private static IEnumerable<string> SplitTableRows(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) throw new FormatException("Enter statistical data.");
+        string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        string[] rows = normalized.Contains('\n')
+            ? normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : normalized.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return rows.Where(row => !string.IsNullOrWhiteSpace(row));
+    }
+
+    private static double ParseFinite(string token, string label)
+    {
+        if ((!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) &&
+             !double.TryParse(token, NumberStyles.Float, CultureInfo.CurrentCulture, out value)) ||
+            !double.IsFinite(value))
+            throw new FormatException($"'{token}' is not a valid {label}.");
+        return value;
+    }
+
+    private static double ParseRelativeFrequency(string token)
+    {
+        string valueText = token.Trim();
+        bool percent = valueText.EndsWith('%');
+        if (percent) valueText = valueText[..^1].Trim();
+        double value = ParseFinite(valueText, "relative frequency");
+        value = percent ? value / 100 : value;
+        if (value is < 0 or > 1)
+            throw new FormatException($"Relative frequency '{token}' must be between 0 and 1, or between 0% and 100%.");
+        return value;
+    }
+
     public static IReadOnlyList<double> ParseSeries(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) throw new FormatException("Enter numeric data.");

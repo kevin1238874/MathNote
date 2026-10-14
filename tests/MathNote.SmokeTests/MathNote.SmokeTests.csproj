@@ -4,6 +4,7 @@
     <PackageReference Include="WpfMath" Version="2.1.0" />
     <ProjectReference Include="../../src/MathNote.Application/MathNote.Application.csproj" />
     <ProjectReference Include="../../src/MathNote.Domain/MathNote.Domain.csproj" />
+    <ProjectReference Include="../../src/MathNote.Desktop/MathNote.Desktop.csproj" />
     <ProjectReference Include="../../src/MathNote.Infrastructure/MathNote.Infrastructure.csproj" />
     <ProjectReference Include="../../src/MathNote.Ink/MathNote.Ink.csproj" />
     <ProjectReference Include="../../src/MathNote.Math/MathNote.Math.csproj" />

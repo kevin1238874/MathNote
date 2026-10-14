@@ -116,7 +116,7 @@ dotnet run --project src/MathNote.Desktop/MathNote.Desktop.csproj
 The **Windows build** workflow checks release compilation and tests, then uploads both
 **MathNote-win-x64** (portable ZIP) and **MathNote-Setup** (Windows installer). Extract the complete
 portable ZIP before running `MathNote.exe`; it is self-contained and does not require the .NET SDK.
-Pushing a semantic-version tag such as `v0.7.1` also creates a GitHub Release and attaches both downloads automatically.
+Pushing a semantic-version tag such as `v0.8.0` also creates a GitHub Release and attaches both downloads automatically.
 
 For local packaging:
 

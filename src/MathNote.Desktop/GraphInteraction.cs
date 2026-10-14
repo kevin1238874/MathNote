@@ -147,11 +147,24 @@ public partial class MainWindow
         };
         Grid.SetColumn(name, 1); grid.Children.Add(name);
         var expressionPanel = new StackPanel();
-        var input = new TextBox { Text = expression.Expression, Height = 34, VerticalContentAlignment = VerticalAlignment.Center };
+        bool generated = expression.TransformKind != GraphTransformKind.None;
+        string resolved = expression.Expression;
+        string? linkError = null;
+        if (generated)
+        {
+            try { resolved = ResolveGraphExpressionText(graph, expression); }
+            catch (FormatException ex) { linkError = ex.Message; }
+        }
+        var input = new TextBox
+        {
+            Text = resolved, Height = 34, VerticalContentAlignment = VerticalAlignment.Center,
+            IsReadOnly = generated, Background = generated ? BrushOf("#F8FAFC") : Brushes.White,
+            ToolTip = generated ? "This formula follows its source function." : null
+        };
         var preview = new TextBlock
         {
-            Text = $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}",
-            FontSize = 11, Foreground = BrushOf("#64748B"), Margin = new Thickness(3, 3, 2, 1),
+            Text = linkError ?? (generated ? TransformRelationship(graph, expression) : $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}"),
+            FontSize = 11, Foreground = BrushOf(linkError is null ? "#64748B" : "#B42318"), Margin = new Thickness(3, 3, 2, 1),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         expressionPanel.Children.Add(input); expressionPanel.Children.Add(preview);
@@ -160,6 +173,7 @@ public partial class MainWindow
         input.LostFocus += (_, _) => Apply();
         void Apply()
         {
+            if (generated) return;
             string value = NormalizeGraphInput(input.Text);
             try
             {
@@ -193,6 +207,13 @@ public partial class MainWindow
         };
         delete.Click += (_, _) =>
         {
+            var dependents = graph.Expressions.Where(value => value.SourceExpressionId == expression.Id ||
+                value.InnerExpressionId == expression.Id).Select(value => value.Name).ToList();
+            if (dependents.Count > 0)
+            {
+                GraphAnalysisText.Text = $"{expression.Name} is used by {string.Join(", ", dependents)}. Delete those transformed functions first.";
+                return;
+            }
             graph.Expressions.Remove(expression);
             graph.Analysis.RemoveAll(value => value.FirstExpressionId == expression.Id || value.SecondExpressionId == expression.Id);
             RecordChange(); RefreshGraphEditor(); RenderNotebook();
@@ -309,6 +330,71 @@ public partial class MainWindow
         return raw.Replace("*", "·", StringComparison.Ordinal).Replace("^2", "²", StringComparison.Ordinal)
             .Replace("^3", "³", StringComparison.Ordinal);
     }
+
+    private static string TransformRelationship(GraphWidget graph, GraphExpression expression)
+    {
+        string source = graph.Expressions.FirstOrDefault(value => value.Id == expression.SourceExpressionId)?.Name ?? "?";
+        if (expression.TransformKind == GraphTransformKind.Composition)
+        {
+            string inner = graph.Expressions.FirstOrDefault(value => value.Id == expression.InnerExpressionId)?.Name ?? "?";
+            return $"Linked composition  {expression.Name}(x) = {source}({inner}(x))";
+        }
+        return $"Linked transform of {source}  ·  updates when {source} changes";
+    }
+
+    private static string GraphExpressionLabel(GraphWidget graph, GraphExpression expression)
+    {
+        try { return $"{expression.Name}: y = {DisplayGraphExpression(ResolveGraphExpressionText(graph, expression))}"; }
+        catch (FormatException) { return $"{expression.Name}: invalid linked function"; }
+    }
+
+    private static string ResolveGraphExpressionText(GraphWidget graph, GraphExpression expression)
+        => ResolveGraphExpressionText(graph, expression, new HashSet<Guid>());
+
+    private static string ResolveGraphExpressionText(GraphWidget graph, GraphExpression expression, HashSet<Guid> visiting)
+    {
+        if (!visiting.Add(expression.Id)) throw new FormatException("Function transformations contain a circular dependency.");
+        try
+        {
+            if (expression.TransformKind == GraphTransformKind.None) return expression.Expression;
+            var source = graph.Expressions.FirstOrDefault(value => value.Id == expression.SourceExpressionId)
+                ?? throw new FormatException($"The source function for {expression.Name} no longer exists.");
+            string sourceBody = ExplicitFunctionBody(ResolveGraphExpressionText(graph, source, visiting));
+            if (expression.TransformKind == GraphTransformKind.Composition)
+            {
+                var inner = graph.Expressions.FirstOrDefault(value => value.Id == expression.InnerExpressionId)
+                    ?? throw new FormatException($"The inner function for {expression.Name} no longer exists.");
+                string innerBody = ExplicitFunctionBody(ResolveGraphExpressionText(graph, inner, visiting));
+                return $"y={ReplaceVariable(sourceBody, innerBody)}";
+            }
+            string shift = expression.HorizontalShift.ToString("R", CultureInfo.InvariantCulture);
+            string horizontalScale = expression.HorizontalScale.ToString("R", CultureInfo.InvariantCulture);
+            string verticalScale = expression.VerticalScale.ToString("R", CultureInfo.InvariantCulture);
+            string verticalShift = expression.VerticalShift.ToString("R", CultureInfo.InvariantCulture);
+            string argument = $"((x-({shift}))/({horizontalScale}))";
+            return $"y=({verticalScale})*({ReplaceVariable(sourceBody, argument)})+({verticalShift})";
+        }
+        finally { visiting.Remove(expression.Id); }
+    }
+
+    private static string ExplicitFunctionBody(string raw)
+    {
+        raw = NormalizeGraphInput(raw);
+        string lower = raw.ToLowerInvariant();
+        if (raw.StartsWith('(') || lower.StartsWith("x=") || lower.StartsWith("r=") || raw.Contains(',') || raw.IndexOfAny(['>', '<']) >= 0)
+            throw new FormatException("Transforms currently support explicit functions y=f(x).");
+        int equals = raw.IndexOf('=');
+        if (equals >= 0)
+        {
+            if (!lower.StartsWith("y=") && !lower.StartsWith("f("))
+                throw new FormatException("Transforms currently support explicit functions y=f(x).");
+            raw = raw[(equals + 1)..];
+        }
+        return raw;
+    }
+
+    private static string ReplaceVariable(string expression, string replacement) =>
+        Regex.Replace(expression, @"(?<![A-Za-z0-9_])x(?![A-Za-z0-9_])", $"({replacement})", RegexOptions.IgnoreCase);
 
     private static string NormalizeGraphInput(string raw)
     {
@@ -451,7 +537,7 @@ public partial class MainWindow
         for (int index = 0; index < graph.Expressions.Count; index++)
         {
             var expression = graph.Expressions[index];
-            string label = $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}" +
+            string label = GraphExpressionLabel(graph, expression) +
                 (expression.IsVisible ? "" : "  (hidden)");
             GraphAnalysisFirstCombo.Items.Add(new ComboBoxItem { Content = label, Tag = expression.Id });
             GraphAnalysisSecondCombo.Items.Add(new ComboBoxItem { Content = label, Tag = expression.Id });
@@ -474,32 +560,184 @@ public partial class MainWindow
         return graph.Expressions.FirstOrDefault(value => value.Id == id);
     }
 
-    private static RealExpression CompileAnalysisExpression(GraphExpression source)
+    private static RealExpression CompileAnalysisExpression(GraphWidget graph, GraphExpression source)
     {
-        string raw = source.Expression.Trim();
-        string lower = raw.ToLowerInvariant();
-        if (raw.StartsWith('(') || lower.StartsWith("x=") || lower.StartsWith("r=") || raw.Contains(','))
-            throw new FormatException("This analysis currently requires an explicit graph y=f(x).");
-        int inequality = raw.IndexOfAny(['>', '<']);
-        if (inequality >= 0)
-        {
-            if (!lower.StartsWith('y'))
-                throw new FormatException("This analysis currently requires an explicit graph y=f(x).");
-            raw = raw[(inequality + 1)..];
-        }
-        int equals = raw.IndexOf('=');
-        if (equals >= 0)
-        {
-            if (!lower.StartsWith("y=") && !lower.StartsWith("f("))
-                throw new FormatException("This analysis currently requires an explicit graph y=f(x).");
-            raw = raw[(equals + 1)..];
-        }
-        return ExpressionEvaluator.CompileExpression(raw);
+        string raw = ResolveGraphExpressionText(graph, source);
+        return ExpressionEvaluator.CompileExpression(ExplicitFunctionBody(raw));
     }
 
     private sealed record GraphToolRequest(
         IReadOnlyList<GraphExpression> Expressions,
         IReadOnlyDictionary<string, double> Values);
+
+    private sealed record VariationTableRequest(
+        GraphExpression Expression, double Start, double End,
+        string StartLabel, string EndLabel);
+
+    private void GraphTransform_Click(object sender, RoutedEventArgs e)
+    {
+        var graph = SelectedGraph;
+        if (graph is null || graph.Expressions.Count == 0)
+        {
+            GraphAnalysisText.Text = "Add an explicit function before creating a transformation.";
+            return;
+        }
+
+        var root = new StackPanel { Margin = new Thickness(24) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "Transform a function", FontSize = 22, FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#0F172A")
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "Create a linked function. It will update automatically when either source changes.",
+            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 14)
+        });
+        var formulaCard = new Border
+        {
+            Background = BrushOf("#EEF2FF"), BorderBrush = BrushOf("#C7D2FE"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 11, 14, 11), Margin = new Thickness(0, 0, 0, 14)
+        };
+        var formulaHelp = new TextBlock
+        {
+            Text = "g(x) = a · f((x − h) / b) + k\nMove by (h, k), then scale by b horizontally and a vertically. Negative scales reflect the graph.",
+            Foreground = BrushOf("#3730A3"), TextWrapping = TextWrapping.Wrap, LineHeight = 20
+        };
+        formulaCard.Child = formulaHelp; root.Children.Add(formulaCard);
+
+        TextBlock Label(string text) => new()
+        {
+            Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#475569"), Margin = new Thickness(0, 6, 0, 4)
+        };
+        var nameBox = new TextBox { Text = NextGraphExpressionName(graph), Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
+        root.Children.Add(Label("New function name")); root.Children.Add(nameBox);
+        var mode = new ComboBox { Height = 38, VerticalContentAlignment = VerticalAlignment.Center };
+        mode.Items.Add(new ComboBoxItem { Content = "Move, scale or reflect", Tag = GraphTransformKind.Affine });
+        mode.Items.Add(new ComboBoxItem { Content = "Compose two functions", Tag = GraphTransformKind.Composition });
+        mode.SelectedIndex = 0; root.Children.Add(Label("Transformation type")); root.Children.Add(mode);
+
+        var source = new ComboBox
+        {
+            Height = 38, ItemsSource = graph.Expressions, DisplayMemberPath = nameof(GraphExpression.Name),
+            SelectedIndex = 0, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        root.Children.Add(Label("Source f")); root.Children.Add(source);
+        var innerLabel = Label("Inner function q");
+        var inner = new ComboBox
+        {
+            Height = 38, ItemsSource = graph.Expressions, DisplayMemberPath = nameof(GraphExpression.Name),
+            SelectedIndex = graph.Expressions.Count > 1 ? 1 : 0, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        root.Children.Add(innerLabel); root.Children.Add(inner);
+
+        var affine = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+        affine.ColumnDefinitions.Add(new ColumnDefinition()); affine.ColumnDefinitions.Add(new ColumnDefinition());
+        affine.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        affine.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        (string Label, string Value, string Help)[] fields =
+        [
+            ("Horizontal shift h", "0", "+ right, − left"),
+            ("Vertical shift k", "0", "+ up, − down"),
+            ("Horizontal scale b", "1", "negative = reflect in y-axis"),
+            ("Vertical scale a", "1", "negative = reflect in x-axis")
+        ];
+        var boxes = new List<TextBox>();
+        for (int index = 0; index < fields.Length; index++)
+        {
+            var panel = new StackPanel { Margin = new Thickness(index % 2 == 0 ? 0 : 7, 0, index % 2 == 0 ? 7 : 0, 7) };
+            panel.Children.Add(Label(fields[index].Label));
+            var box = new TextBox { Text = fields[index].Value, Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
+            boxes.Add(box); panel.Children.Add(box);
+            panel.Children.Add(new TextBlock { Text = fields[index].Help, FontSize = 10.5, Foreground = BrushOf("#64748B"), Margin = new Thickness(2, 3, 0, 0) });
+            Grid.SetColumn(panel, index % 2); Grid.SetRow(panel, index / 2); affine.Children.Add(panel);
+        }
+        root.Children.Add(affine);
+        var preview = new TextBlock
+        {
+            Background = BrushOf("#F8FAFC"), Foreground = BrushOf("#0F172A"), Padding = new Thickness(12),
+            Margin = new Thickness(0, 8, 0, 5), TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono")
+        };
+        root.Children.Add(preview);
+        var error = new TextBlock { Foreground = BrushOf("#B42318"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
+        root.Children.Add(error);
+        var create = new Button { Content = "Create linked function", MinWidth = 150, Height = 38, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Width = 92, Height = 38, IsCancel = true };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        actions.Children.Add(cancel); actions.Children.Add(create); root.Children.Add(actions);
+        var dialog = new Window
+        {
+            Owner = this, Title = "Transform function", Width = 540, Height = 700,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+            Background = BrushOf("#F8FAFC"), Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+        };
+
+        GraphTransformKind CurrentMode() => (mode.SelectedItem as ComboBoxItem)?.Tag is GraphTransformKind value ? value : GraphTransformKind.Affine;
+        bool Number(TextBox box, out double value) =>
+            (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+             double.TryParse(box.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out value)) && double.IsFinite(value);
+        void UpdatePreview()
+        {
+            bool composition = CurrentMode() == GraphTransformKind.Composition;
+            affine.Visibility = composition ? Visibility.Collapsed : Visibility.Visible;
+            inner.Visibility = innerLabel.Visibility = composition ? Visibility.Visible : Visibility.Collapsed;
+            formulaHelp.Text = composition
+                ? "g(x) = f(q(x))\nThe output of q becomes the input of f. Both functions stay linked."
+                : "g(x) = a · f((x − h) / b) + k\nMove by (h, k), then scale by b horizontally and a vertically. Negative scales reflect the graph.";
+            string newName = string.IsNullOrWhiteSpace(nameBox.Text) ? "g" : nameBox.Text.Trim();
+            string sourceName = (source.SelectedItem as GraphExpression)?.Name ?? "f";
+            if (composition)
+                preview.Text = $"Preview  {newName}(x) = {sourceName}({(inner.SelectedItem as GraphExpression)?.Name ?? "q"}(x))";
+            else
+                preview.Text = $"Preview  {newName}(x) = {boxes[3].Text} · {sourceName}((x − {boxes[0].Text}) / {boxes[2].Text}) + {boxes[1].Text}";
+        }
+        mode.SelectionChanged += (_, _) => UpdatePreview();
+        source.SelectionChanged += (_, _) => UpdatePreview(); inner.SelectionChanged += (_, _) => UpdatePreview();
+        nameBox.TextChanged += (_, _) => UpdatePreview();
+        foreach (var box in boxes) box.TextChanged += (_, _) => UpdatePreview();
+        UpdatePreview();
+        create.Click += (_, _) =>
+        {
+            error.Text = "";
+            if (source.SelectedItem is not GraphExpression sourceExpression) { error.Text = "Choose a source function."; return; }
+            string newName = nameBox.Text.Trim();
+            if (newName.Length == 0 || !Regex.IsMatch(newName, @"^[A-Za-z][A-Za-z0-9_]*$") ||
+                graph.Expressions.Any(value => value.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
+            { error.Text = "Use a unique function name beginning with a letter."; return; }
+            var candidate = new GraphExpression
+            {
+                Name = newName, TransformKind = CurrentMode(), SourceExpressionId = sourceExpression.Id,
+                Color = GraphPalette[graph.Expressions.Count % GraphPalette.Length]
+            };
+            if (candidate.TransformKind == GraphTransformKind.Composition)
+            {
+                if (inner.SelectedItem is not GraphExpression innerExpression) { error.Text = "Choose an inner function."; return; }
+                candidate.InnerExpressionId = innerExpression.Id;
+            }
+            else
+            {
+                if (!Number(boxes[0], out double h) || !Number(boxes[1], out double k) ||
+                    !Number(boxes[2], out double b) || !Number(boxes[3], out double a))
+                { error.Text = "All shifts and scales must be valid finite numbers."; return; }
+                if (System.Math.Abs(b) < 1e-12) { error.Text = "Horizontal scale b cannot be zero."; return; }
+                candidate.HorizontalShift = h; candidate.VerticalShift = k;
+                candidate.HorizontalScale = b; candidate.VerticalScale = a;
+            }
+            try
+            {
+                candidate.Expression = ResolveGraphExpressionText(graph, candidate);
+                var compiled = ValidateGraphExpression(candidate.Expression);
+                EnsureAutomaticSliders(graph, compiled.SelectMany(value => value.Variables));
+            }
+            catch (FormatException ex) { error.Text = ex.Message; return; }
+            graph.Expressions.Add(candidate);
+            RecordChange(); RefreshGraphEditor(); RenderNotebook();
+            GraphAnalysisText.Text = $"Created {candidate.Name} as a linked function.";
+            dialog.DialogResult = true;
+        };
+        dialog.ShowDialog();
+    }
 
     private GraphToolRequest? ShowGraphToolDialog(GraphWidget graph, string title,
         bool multiple, bool pair, params (string Key, string Label, double Initial)[] fields)
@@ -540,7 +778,7 @@ public partial class MainWindow
             {
                 var check = new CheckBox
                 {
-                    Content = $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}",
+                    Content = GraphExpressionLabel(graph, expression),
                     IsChecked = expression.IsVisible, Margin = new Thickness(0, 4, 18, 4),
                     MinWidth = 180
                 };
@@ -635,7 +873,7 @@ public partial class MainWindow
         if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
         try
         {
-            var roots = GraphComputationService.Roots(CompileAnalysisExpression(source),
+            var roots = GraphComputationService.Roots(CompileAnalysisExpression(graph, source),
                 graph.XMin, graph.XMax, GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Root && value.FirstExpressionId == source.Id);
             graph.Analysis.AddRange(roots.Select((point, index) => new GraphAnalysisObject
@@ -662,7 +900,7 @@ public partial class MainWindow
             var messages = new List<string>();
             foreach (var source in request.Expressions)
             {
-                var extrema = GraphComputationService.Extrema(CompileAnalysisExpression(source),
+                var extrema = GraphComputationService.Extrema(CompileAnalysisExpression(graph, source),
                     request.Values["start"], request.Values["end"], GraphParameters(graph));
                 graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Extremum && value.FirstExpressionId == source.Id);
                 graph.Analysis.AddRange(extrema.Select((point, index) => new GraphAnalysisObject
@@ -686,7 +924,7 @@ public partial class MainWindow
         if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
         try
         {
-            var points = GraphComputationService.InflectionPoints(CompileAnalysisExpression(source),
+            var points = GraphComputationService.InflectionPoints(CompileAnalysisExpression(graph, source),
                 graph.XMin, graph.XMax, GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Inflection && value.FirstExpressionId == source.Id);
             graph.Analysis.AddRange(points.Select((point, index) => new GraphAnalysisObject
@@ -708,7 +946,7 @@ public partial class MainWindow
         if (graph is null || source is null) { GraphAnalysisText.Text = "Choose Function A first."; return; }
         try
         {
-            var values = GraphComputationService.VerticalAsymptotes(CompileAnalysisExpression(source),
+            var values = GraphComputationService.VerticalAsymptotes(CompileAnalysisExpression(graph, source),
                 graph.XMin, graph.XMax, GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Asymptote && value.FirstExpressionId == source.Id);
             graph.Analysis.AddRange(values.Select((x, index) => new GraphAnalysisObject
@@ -735,6 +973,327 @@ public partial class MainWindow
         catch (Exception ex) { GraphAnalysisText.Text = ex.Message; }
     }
 
+    private void GraphVariationTable_Click(object sender, RoutedEventArgs e)
+    {
+        var graph = SelectedGraph;
+        if (graph is null || _document is null) return;
+        var request = ShowVariationTableDialog(graph);
+        if (request is null) return;
+        try
+        {
+            var table = GraphComputationService.VariationTable(
+                CompileAnalysisExpression(graph, request.Expression), request.Start, request.End,
+                GraphParameters(graph));
+            InsertGraphVariationTable(graph, request, table);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or InvalidOperationException)
+        { GraphAnalysisText.Text = ex.Message; }
+    }
+
+    private VariationTableRequest? ShowVariationTableDialog(GraphWidget graph,
+        VariationTableData? existing = null)
+    {
+        if (graph.Expressions.Count == 0) return null;
+        var function = new ComboBox
+        {
+            Height = 40, DisplayMemberPath = nameof(GraphExpression.Name),
+            ItemsSource = graph.Expressions, VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(10, 0, 10, 0)
+        };
+        int selectedIndex = existing is null
+            ? System.Math.Max(0, graph.Expressions.FindIndex(value => value.Id == _selectedGraphExpressionId))
+            : System.Math.Max(0, graph.Expressions.FindIndex(value => value.Id == existing.ExpressionId));
+        function.SelectedIndex = selectedIndex;
+
+        var start = RangeInput(existing?.RangeStart ?? "−∞");
+        var end = RangeInput(existing?.RangeEnd ?? "+∞");
+        var error = new TextBlock
+        {
+            Foreground = BrushOf("#B42318"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            MinHeight = 18, Margin = new Thickness(0, 10, 0, 0)
+        };
+
+        var root = new Grid { Margin = new Thickness(24) };
+        for (int index = 0; index < 5; index++)
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var heading = new StackPanel();
+        heading.Children.Add(new TextBlock
+        {
+            Text = existing is null ? "Create variation table" : "Edit variation table",
+            FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
+        });
+        heading.Children.Add(new TextBlock
+        {
+            Text = "Build a sign-and-variation table with domain breaks and one-sided limits.",
+            FontSize = 12.5, Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 17)
+        });
+        Grid.SetRow(heading, 0); root.Children.Add(heading);
+
+        var functionCard = Card();
+        var functionStack = new StackPanel();
+        functionStack.Children.Add(FieldCaption("Function"));
+        functionStack.Children.Add(function);
+        functionCard.Child = functionStack;
+        Grid.SetRow(functionCard, 1); root.Children.Add(functionCard);
+
+        var rangeCard = Card();
+        rangeCard.Margin = new Thickness(0, 12, 0, 0);
+        var rangeStack = new StackPanel();
+        var rangeHeader = new DockPanel();
+        rangeHeader.Children.Add(FieldCaption("Study range"));
+        var quick = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right
+        };
+        var allReal = SmallButton("All real numbers");
+        var viewport = SmallButton("Visible graph");
+        allReal.Click += (_, _) => { start.Text = "−∞"; end.Text = "+∞"; };
+        viewport.Click += (_, _) =>
+        {
+            start.Text = graph.XMin.ToString("0.######", CultureInfo.InvariantCulture);
+            end.Text = graph.XMax.ToString("0.######", CultureInfo.InvariantCulture);
+        };
+        quick.Children.Add(allReal); quick.Children.Add(viewport);
+        DockPanel.SetDock(quick, Dock.Right); rangeHeader.Children.Add(quick);
+        rangeStack.Children.Add(rangeHeader);
+        var rangeGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+        rangeGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+        rangeGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(start, 0); rangeGrid.Children.Add(start);
+        var arrow = new TextBlock
+        {
+            Text = "→", FontSize = 18, Foreground = BrushOf("#64748B"),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(arrow, 1); rangeGrid.Children.Add(arrow);
+        Grid.SetColumn(end, 2); rangeGrid.Children.Add(end);
+        rangeStack.Children.Add(rangeGrid);
+        rangeStack.Children.Add(new TextBlock
+        {
+            Text = "Use −∞ / +∞ for an unbounded side, or enter finite numbers to focus the analysis.",
+            Foreground = BrushOf("#64748B"), FontSize = 11.5, Margin = new Thickness(0, 7, 0, 0)
+        });
+        rangeCard.Child = rangeStack;
+        Grid.SetRow(rangeCard, 2); root.Children.Add(rangeCard);
+
+        var detection = new Border
+        {
+            Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(13, 11, 13, 11),
+            Background = BrushOf("#EEF2FF"), CornerRadius = new CornerRadius(10),
+            Child = new TextBlock
+            {
+                Text = "Automatic analysis  •  stationary points  •  undefined domain  •  removable holes  •  one-sided limits",
+                Foreground = BrushOf("#4338CA"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap
+            }
+        };
+        Grid.SetRow(detection, 3); root.Children.Add(detection);
+
+        var footer = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+        footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(error, 0); footer.Children.Add(error);
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        var cancel = new Button { Content = "Cancel", Width = 96, Height = 38, IsCancel = true };
+        var apply = new Button
+        {
+            Content = existing is null ? "Create table" : "Update table", Width = 118, Height = 38,
+            IsDefault = true, Margin = new Thickness(8, 0, 0, 0),
+            Background = BrushOf("#4F46E5"), Foreground = Brushes.White, BorderThickness = new Thickness(0)
+        };
+        buttons.Children.Add(cancel); buttons.Children.Add(apply);
+        Grid.SetRow(buttons, 1); footer.Children.Add(buttons);
+        Grid.SetRow(footer, 4); root.Children.Add(footer);
+
+        var dialog = new Window
+        {
+            Owner = this, Title = existing is null ? "Create variation table" : "Edit variation table",
+            Width = 590, Height = 515, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = BrushOf("#F8FAFC"), Content = root
+        };
+        VariationTableRequest? result = null;
+        apply.Click += (_, _) =>
+        {
+            if (function.SelectedItem is not GraphExpression selected)
+            { error.Text = "Choose a function."; return; }
+            if (!TryParseVariationRange(start.Text, isStart: true, out double startValue, out string startLabel))
+            { error.Text = "Start must be a number or −∞."; start.Focus(); return; }
+            if (!TryParseVariationRange(end.Text, isStart: false, out double endValue, out string endLabel))
+            { error.Text = "End must be a number or +∞."; end.Focus(); return; }
+            if (!(endValue > startValue))
+            { error.Text = "End must be greater than start."; return; }
+            result = new VariationTableRequest(selected, startValue, endValue, startLabel, endLabel);
+            dialog.DialogResult = true;
+        };
+        start.Focus();
+        return dialog.ShowDialog() == true ? result : null;
+
+        static TextBox RangeInput(string value) => new()
+        {
+            Text = value, Height = 40, FontSize = 15, Padding = new Thickness(11, 0, 11, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225))
+        };
+        static TextBlock FieldCaption(string text) => new()
+        {
+            Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)), Margin = new Thickness(0, 0, 0, 5)
+        };
+        static Border Card() => new()
+        {
+            Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(14)
+        };
+        static Button SmallButton(string label) => new()
+        {
+            Content = label, Height = 27, Padding = new Thickness(9, 0, 9, 0),
+            Margin = new Thickness(6, -3, 0, 0), FontSize = 11
+        };
+    }
+
+    private static bool TryParseVariationRange(string text, bool isStart,
+        out double value, out string label)
+    {
+        string normalized = text.Trim().Replace(" ", string.Empty).ToLowerInvariant();
+        if (normalized is "−∞" or "-∞" or "-inf" or "-infinity")
+        {
+            value = double.NegativeInfinity; label = "−∞";
+            return isStart;
+        }
+        if (normalized is "+∞" or "∞" or "+inf" or "inf" or "+infinity" or "infinity")
+        {
+            value = double.PositiveInfinity; label = "+∞";
+            return !isStart;
+        }
+        bool parsed = (double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                       double.TryParse(normalized, NumberStyles.Float, CultureInfo.CurrentCulture, out value)) &&
+                      double.IsFinite(value);
+        label = parsed ? value.ToString("0.######", CultureInfo.InvariantCulture) : string.Empty;
+        return parsed;
+    }
+
+    private void InsertGraphVariationTable(GraphWidget graph, VariationTableRequest request,
+        FunctionVariationTable table)
+    {
+        if (_document is null) return;
+        if (table.Boundaries.Count < 2) throw new InvalidOperationException("No usable interval was found.");
+        if (table.Boundaries.Count > 12)
+            throw new InvalidOperationException("This range contains too many critical points. Choose a smaller interval for a readable table.");
+        VariationTableData data = CreateVariationTableData(graph, request, table);
+        int tableNumber = _document.TextWidgets.Count(value => value.Kind == TextWidgetKind.VariationTable) + 1;
+        double width = System.Math.Min(PageWidth - 24,
+            System.Math.Max(500, 120 + (table.Boundaries.Count - 1) * 125));
+        double pageBottom = PageTop(CurrentPageIndex()) + PageHeightAt(CurrentPageIndex());
+        double yPosition = graph.Y + graph.Height + 22;
+        const double height = 218;
+        if (yPosition + height > pageBottom - 20) yPosition = PageTop(CurrentPageIndex()) + 90;
+        var widget = new TextWidget
+        {
+            Name = $"Variation table {tableNumber}", Kind = TextWidgetKind.VariationTable,
+            Text = $"Variation table · {request.Expression.Name} · {request.StartLabel} to {request.EndLabel}",
+            FontFamily = "Segoe UI", FontSize = 13, VariationTable = data,
+            X = System.Math.Clamp(graph.X, 10, PageWidth - width - 10), Y = yPosition,
+            Width = width, Height = height, BackgroundColor = "#00FFFFFF", Color = "#0F172A"
+        };
+        _document.TextWidgets.Add(widget); _selectedTextWidgetId = widget.Id;
+        _selectedGraphExpressionId = null; _selectedGraphAnalysisId = null;
+        GraphAnalysisText.Text = $"Inserted {widget.Name} with {table.Intervals.Count} interval(s).";
+        RecordChange(); RenderNotebook();
+    }
+
+    private static VariationTableData CreateVariationTableData(GraphWidget graph,
+        VariationTableRequest request, FunctionVariationTable table)
+    {
+        static string Number(double value)
+        {
+            if (double.IsNegativeInfinity(value)) return "−∞";
+            if (double.IsPositiveInfinity(value)) return "+∞";
+            if (System.Math.Abs(value) < 5e-10) value = 0;
+            return value.ToString("0.######", CultureInfo.InvariantCulture);
+        }
+        static string Limit(VariationLimit value) => value.Kind switch
+        {
+            VariationLimitKind.Finite => Number(value.Value),
+            VariationLimitKind.PositiveInfinity => "+∞",
+            VariationLimitKind.NegativeInfinity => "−∞",
+            _ => "?"
+        };
+        static VariationDirection Direction(VariationTrend trend) => trend switch
+        {
+            VariationTrend.Increasing => VariationDirection.Increasing,
+            VariationTrend.Decreasing => VariationDirection.Decreasing,
+            VariationTrend.Constant => VariationDirection.Constant,
+            VariationTrend.Undefined => VariationDirection.Undefined,
+            _ => VariationDirection.Uncertain
+        };
+
+        return new VariationTableData
+        {
+            GraphId = graph.Id,
+            ExpressionId = request.Expression.Id,
+            FunctionName = request.Expression.Name,
+            Expression = ExplicitFunctionBody(ResolveGraphExpressionText(graph, request.Expression)),
+            RangeStart = request.StartLabel,
+            RangeEnd = request.EndLabel,
+            Boundaries = table.Boundaries.Select(boundary => new VariationTableBoundaryData
+            {
+                X = Number(boundary.X),
+                Value = boundary.IsDefined ? Number(boundary.Y) : string.Empty,
+                LeftLimit = Limit(boundary.LeftLimit),
+                RightLimit = Limit(boundary.RightLimit),
+                IsDefined = boundary.IsDefined,
+                IsStationary = boundary.IsStationary,
+                IsDiscontinuity = boundary.IsDiscontinuity,
+                IsNonDifferentiable = boundary.IsNonDifferentiable
+            }).ToList(),
+            Intervals = table.Intervals.Select(interval => new VariationTableIntervalData
+            {
+                Direction = Direction(interval.Trend)
+            }).ToList()
+        };
+    }
+
+    private bool ShowVariationTableEditor(TextWidget widget)
+    {
+        if (_document is null || widget.VariationTable is not { } existing) return false;
+        var graph = _document.Graphs.FirstOrDefault(value => value.Id == existing.GraphId);
+        if (graph is null || graph.Expressions.All(value => value.Id != existing.ExpressionId))
+        {
+            MessageBox.Show(this, "The source graph or function no longer exists.",
+                "Edit variation table", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
+        var request = ShowVariationTableDialog(graph, existing);
+        if (request is null) return false;
+        try
+        {
+            FunctionVariationTable table = GraphComputationService.VariationTable(
+                CompileAnalysisExpression(graph, request.Expression), request.Start, request.End,
+                GraphParameters(graph));
+            if (table.Boundaries.Count > 12)
+                throw new InvalidOperationException("This range contains too many critical points. Choose a smaller interval for a readable table.");
+            widget.VariationTable = CreateVariationTableData(graph, request, table);
+            widget.Text = $"Variation table · {request.Expression.Name} · {request.StartLabel} to {request.EndLabel}";
+            widget.Width = System.Math.Min(PageWidth - 24,
+                System.Math.Max(500, 120 + (table.Boundaries.Count - 1) * 125));
+            widget.Height = 218;
+            return true;
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentOutOfRangeException or InvalidOperationException)
+        {
+            MessageBox.Show(this, exception.Message, "Edit variation table",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
     private void InsertGraphValueTable(GraphWidget graph, GraphToolRequest request)
     {
         if (_document is null) return;
@@ -743,7 +1302,7 @@ public partial class MainWindow
         if (rowCount is < 1 or > 250)
             throw new InvalidOperationException("Choose a range and step that produce between 1 and 250 rows.");
         var compiled = request.Expressions.Select(source => (Source: source,
-            Expression: CompileAnalysisExpression(source))).ToList();
+            Expression: CompileAnalysisExpression(graph, source))).ToList();
         var parameters = GraphParameters(graph);
         const int columnWidth = 14;
         static string Cell(string value) => value.Length > columnWidth - 1
@@ -799,7 +1358,7 @@ public partial class MainWindow
         try
         {
             var points = GraphComputationService.Intersections(
-                CompileAnalysisExpression(first), CompileAnalysisExpression(second),
+                CompileAnalysisExpression(graph, first), CompileAnalysisExpression(graph, second),
                 request.Values["start"], request.Values["end"], GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Intersection &&
                 ((value.FirstExpressionId == first.Id && value.SecondExpressionId == second.Id) ||
@@ -828,7 +1387,7 @@ public partial class MainWindow
         double x = request.Values["x"];
         try
         {
-            var expression = CompileAnalysisExpression(source);
+            var expression = CompileAnalysisExpression(graph, source);
             double y = expression.Evaluate(x, GraphParameters(graph));
             double slope = GraphComputationService.Derivative(expression, x, GraphParameters(graph));
             graph.Analysis.RemoveAll(value => value.Kind == GraphAnalysisKind.Derivative && value.FirstExpressionId == source.Id);
@@ -854,7 +1413,7 @@ public partial class MainWindow
         double start = request.Values["start"], end = request.Values["end"];
         try
         {
-            double value = GraphComputationService.Integral(CompileAnalysisExpression(source),
+            double value = GraphComputationService.Integral(CompileAnalysisExpression(graph, source),
                 start, end, GraphParameters(graph));
             graph.Analysis.RemoveAll(item => item.Kind == GraphAnalysisKind.Integral && item.FirstExpressionId == source.Id);
             graph.Analysis.Add(new GraphAnalysisObject
@@ -915,13 +1474,9 @@ public partial class MainWindow
         var parameters = GraphParameters(graph);
         foreach (var source in graph.Expressions.Where(value => value.IsVisible))
         {
-            string text = source.Expression.Trim();
-            if (text.StartsWith("x=", StringComparison.OrdinalIgnoreCase) ||
-                text.StartsWith("r=", StringComparison.OrdinalIgnoreCase) ||
-                (text.Contains('=') && !text.StartsWith("y", StringComparison.OrdinalIgnoreCase))) continue;
             try
             {
-                var expression = ExpressionEvaluator.CompileExpression(text);
+                var expression = CompileAnalysisExpression(graph, source);
                 for (int index = 0; index <= 500; index++)
                 {
                     double x = graph.XMin + (graph.XMax - graph.XMin) * index / 500;
@@ -1004,7 +1559,7 @@ public partial class MainWindow
         {
             try
             {
-                foreach (var segment in SampleGraphExpression(expression.Expression, graph, parameters, (int)graph.Width))
+                foreach (var segment in SampleGraphExpression(ResolveGraphExpressionText(graph, expression), graph, parameters, (int)graph.Width))
                 {
                     string points = string.Join(" ", segment.Select(point => $"{MapX(point.X):0.###},{MapY(point.Y):0.###}"));
                     lines.Add($"<polyline points=\"{points}\" fill=\"none\" stroke=\"{expression.Color}\" stroke-width=\"{expression.Thickness:0.###}\" stroke-linejoin=\"round\"/>");
@@ -1171,7 +1726,7 @@ public partial class MainWindow
         {
             try
             {
-                string raw = function.Expression.Trim();
+                string raw = ResolveGraphExpressionText(graph, function).Trim();
                 if (TryEvaluateGraphPoint(raw, parameters, out GraphPoint graphPoint))
                 {
                     var pointDot = new Ellipse

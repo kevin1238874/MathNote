@@ -81,3 +81,20 @@ receive deterministic names when opened. Text widgets now have an optional `name
 `kind=ValueTable` identifies a persisted graph value table. `kind=Equation` stores editable LaTeX,
 display size and colour; WPF-Math compiles it only at presentation time. Both remain backward
 compatible with ordinary text widgets.
+
+## Phase 7 analysis metadata
+
+Statistics workspaces now persist `dataKind` (`Discrete` or `Continuous`) and `inputMode`
+(`Raw`, `Frequency` or `RelativeFrequency`). Chart kinds remain append-only and include real
+frequency tables, bar charts, frequency polygons and cumulative-frequency curves. Older files
+default to continuous raw data.
+
+A graph expression can be linked to other expressions through `transformKind`. An affine linked
+function stores `sourceExpressionId`, horizontal/vertical shifts and horizontal/vertical scales;
+it represents `a·f((x-h)/b)+k`. A composition additionally stores `innerExpressionId` and represents
+`f(q(x))`. Dependencies use stable IDs, are checked for missing sources and cycles, and update when
+their source functions change. `kind=VariationTable` identifies a persisted derivative-sign table
+inserted into the notebook. New variation tables also carry a structured `variationTable` payload:
+the source graph/expression IDs, editable range labels (including `−∞` and `+∞`), boundary values,
+one-sided limits, discontinuity/non-differentiability flags and interval directions. Older text-only
+variation tables remain readable and render through the legacy text fallback.

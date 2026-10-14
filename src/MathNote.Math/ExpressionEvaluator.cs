@@ -41,6 +41,71 @@ public static class ExpressionEvaluator
     }
 
     internal interface INode { double Evaluate(IReadOnlyDictionary<string, double> variables); }
+
+    internal enum FeatureKind { DomainBoundary, NonDifferentiable }
+
+    internal sealed record FeatureProbe(FeatureKind Kind, Func<double, double> Evaluate);
+
+    internal static IReadOnlyList<FeatureProbe> CreateFeatureProbes(RealExpression expression,
+        IReadOnlyDictionary<string, double>? parameters = null)
+    {
+        var probes = new List<FeatureProbe>();
+        double EvaluateNode(INode node, double x)
+        {
+            var values = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["x"] = x };
+            if (parameters is not null)
+                foreach (var pair in parameters) values[pair.Key] = pair.Value;
+            return node.Evaluate(values);
+        }
+
+        void Add(FeatureKind kind, Func<double, double> evaluate) =>
+            probes.Add(new FeatureProbe(kind, evaluate));
+
+        void Visit(INode node)
+        {
+            switch (node)
+            {
+                case Negate negate:
+                    Visit(negate.Inner);
+                    break;
+                case Binary binary:
+                    Visit(binary.Left);
+                    Visit(binary.Right);
+                    if (binary.Op == '/')
+                        Add(FeatureKind.DomainBoundary, x => EvaluateNode(binary.Right, x));
+                    break;
+                case Function function:
+                    foreach (INode argument in function.Arguments) Visit(argument);
+                    switch (function.Name)
+                    {
+                        case "sqrt":
+                        case "ln":
+                        case "log":
+                            Add(FeatureKind.DomainBoundary, x => EvaluateNode(function.Arguments[0], x));
+                            break;
+                        case "tan":
+                            Add(FeatureKind.DomainBoundary,
+                                x => System.Math.Cos(EvaluateNode(function.Arguments[0], x)));
+                            break;
+                        case "asin":
+                        case "acos":
+                            Add(FeatureKind.DomainBoundary,
+                                x => EvaluateNode(function.Arguments[0], x) - 1);
+                            Add(FeatureKind.DomainBoundary,
+                                x => EvaluateNode(function.Arguments[0], x) + 1);
+                            break;
+                        case "abs":
+                            Add(FeatureKind.NonDifferentiable,
+                                x => EvaluateNode(function.Arguments[0], x));
+                            break;
+                    }
+                    break;
+            }
+        }
+
+        Visit(expression.Root);
+        return probes;
+    }
     private sealed record Constant(double Value) : INode
     {
         public double Evaluate(IReadOnlyDictionary<string, double> variables) => Value;
@@ -245,6 +310,8 @@ public sealed class RealExpression
         _root = root;
         Variables = variables.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    internal ExpressionEvaluator.INode Root => _root;
 
     public IReadOnlyList<string> Variables { get; }
 

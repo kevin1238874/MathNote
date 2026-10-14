@@ -48,17 +48,72 @@ public sealed class TextWidget
     public bool IsItalic { get; set; }
     public bool IsVisible { get; set; } = true;
     public bool IsLocked { get; set; }
+    public VariationTableData? VariationTable { get; set; }
 
     public TextWidget Copy() => new()
     {
         Id = Id, Name = Name, Kind = Kind, Text = Text, X = X, Y = Y, Width = Width, Height = Height,
         FontSize = FontSize, FontFamily = FontFamily, Color = Color,
         BackgroundColor = BackgroundColor, Opacity = Opacity,
-        IsBold = IsBold, IsItalic = IsItalic, IsVisible = IsVisible, IsLocked = IsLocked
+        IsBold = IsBold, IsItalic = IsItalic, IsVisible = IsVisible, IsLocked = IsLocked,
+        VariationTable = VariationTable?.Copy()
     };
 }
 
-public enum TextWidgetKind { Text, ValueTable, Equation }
+public enum TextWidgetKind { Text, ValueTable, Equation, VariationTable }
+
+public enum VariationDirection { Increasing, Decreasing, Constant, Undefined, Uncertain }
+
+public sealed class VariationTableData
+{
+    public Guid GraphId { get; set; }
+    public Guid ExpressionId { get; set; }
+    public string FunctionName { get; set; } = "f";
+    public string Expression { get; set; } = "x";
+    public string RangeStart { get; set; } = "−∞";
+    public string RangeEnd { get; set; } = "+∞";
+    public List<VariationTableBoundaryData> Boundaries { get; set; } = new();
+    public List<VariationTableIntervalData> Intervals { get; set; } = new();
+
+    public VariationTableData Copy() => new()
+    {
+        GraphId = GraphId,
+        ExpressionId = ExpressionId,
+        FunctionName = FunctionName,
+        Expression = Expression,
+        RangeStart = RangeStart,
+        RangeEnd = RangeEnd,
+        Boundaries = Boundaries.Select(value => value.Copy()).ToList(),
+        Intervals = Intervals.Select(value => value.Copy()).ToList()
+    };
+}
+
+public sealed class VariationTableBoundaryData
+{
+    public string X { get; set; } = "0";
+    public string Value { get; set; } = "";
+    public string LeftLimit { get; set; } = "";
+    public string RightLimit { get; set; } = "";
+    public bool IsDefined { get; set; }
+    public bool IsStationary { get; set; }
+    public bool IsDiscontinuity { get; set; }
+    public bool IsNonDifferentiable { get; set; }
+
+    public VariationTableBoundaryData Copy() => new()
+    {
+        X = X, Value = Value, LeftLimit = LeftLimit, RightLimit = RightLimit,
+        IsDefined = IsDefined, IsStationary = IsStationary,
+        IsDiscontinuity = IsDiscontinuity,
+        IsNonDifferentiable = IsNonDifferentiable
+    };
+}
+
+public sealed class VariationTableIntervalData
+{
+    public VariationDirection Direction { get; set; }
+
+    public VariationTableIntervalData Copy() => new() { Direction = Direction };
+}
 
 /// <summary>Physical and visual metadata for one notebook page.</summary>
 public sealed class NotebookPage
@@ -189,6 +244,8 @@ public sealed class GeometryGroup
 
 public enum GraphAnalysisKind { Point, Root, Extremum, Intersection, Integral, Derivative, Inflection, Asymptote }
 
+public enum GraphTransformKind { None, Affine, Composition }
+
 public sealed class GraphExpression
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -197,11 +254,22 @@ public sealed class GraphExpression
     public string Color { get; set; } = "#2563EB";
     public double Thickness { get; set; } = 2.5;
     public bool IsVisible { get; set; } = true;
+    public GraphTransformKind TransformKind { get; set; }
+    public Guid? SourceExpressionId { get; set; }
+    public Guid? InnerExpressionId { get; set; }
+    public double HorizontalShift { get; set; }
+    public double VerticalShift { get; set; }
+    public double HorizontalScale { get; set; } = 1;
+    public double VerticalScale { get; set; } = 1;
 
     public GraphExpression Copy() => new()
     {
         Id = Id, Name = Name, Expression = Expression, Color = Color,
-        Thickness = Thickness, IsVisible = IsVisible
+        Thickness = Thickness, IsVisible = IsVisible,
+        TransformKind = TransformKind, SourceExpressionId = SourceExpressionId,
+        InnerExpressionId = InnerExpressionId, HorizontalShift = HorizontalShift,
+        VerticalShift = VerticalShift, HorizontalScale = HorizontalScale,
+        VerticalScale = VerticalScale
     };
 }
 
@@ -330,7 +398,14 @@ public sealed class ThreeDWidget
     };
 }
 
-public enum StatisticsChartKind { Histogram, BoxPlot, Scatter, NormalDistribution, BinomialDistribution }
+public enum StatisticsChartKind
+{
+    Histogram, BoxPlot, Scatter, NormalDistribution, BinomialDistribution,
+    Table, BarChart, FrequencyPolygon, CumulativeCurve
+}
+
+public enum StatisticsDataKind { Discrete, Continuous }
+public enum StatisticsInputMode { Raw, Frequency, RelativeFrequency }
 
 public sealed class StatisticsWidget
 {
@@ -341,6 +416,8 @@ public sealed class StatisticsWidget
     public double Width { get; set; } = 600;
     public double Height { get; set; } = 390;
     public StatisticsChartKind ChartKind { get; set; } = StatisticsChartKind.Histogram;
+    public StatisticsDataKind DataKind { get; set; } = StatisticsDataKind.Continuous;
+    public StatisticsInputMode InputMode { get; set; } = StatisticsInputMode.Raw;
     public string Data { get; set; } = "1, 2, 2, 3, 4, 5";
     public double Parameter1 { get; set; }
     public double Parameter2 { get; set; } = 1;
@@ -349,7 +426,8 @@ public sealed class StatisticsWidget
     public StatisticsWidget Copy() => new()
     {
         Id = Id, Name = Name, X = X, Y = Y, Width = Width, Height = Height,
-        ChartKind = ChartKind, Data = Data, Parameter1 = Parameter1,
+        ChartKind = ChartKind, DataKind = DataKind, InputMode = InputMode,
+        Data = Data, Parameter1 = Parameter1,
         Parameter2 = Parameter2, IsLocked = IsLocked
     };
 }

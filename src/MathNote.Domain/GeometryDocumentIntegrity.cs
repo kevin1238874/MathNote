@@ -96,6 +96,41 @@ public static class GeometryDocumentIntegrity
                     !double.IsFinite(slider.Minimum) || !double.IsFinite(slider.Maximum) ||
                     !double.IsFinite(slider.Step) || slider.Minimum >= slider.Maximum || slider.Step <= 0)
                     issues.Add($"Graph {graph.Id} has an invalid slider.");
+            var expressions = graph.Expressions ?? new List<GraphExpression>();
+            var expressionIds = expressions.Select(value => value.Id).ToHashSet();
+            foreach (var expression in expressions)
+            {
+                if (expression.Id == Guid.Empty || !Enum.IsDefined(expression.TransformKind) ||
+                    string.IsNullOrWhiteSpace(expression.Expression) ||
+                    !double.IsFinite(expression.HorizontalShift) || !double.IsFinite(expression.VerticalShift) ||
+                    !double.IsFinite(expression.HorizontalScale) || !double.IsFinite(expression.VerticalScale) ||
+                    expression.HorizontalScale == 0)
+                    issues.Add($"Graph {graph.Id} has an invalid expression.");
+                if (expression.TransformKind != GraphTransformKind.None &&
+                    (expression.SourceExpressionId is not Guid sourceId || !expressionIds.Contains(sourceId)))
+                    issues.Add($"Graph expression {expression.Id} references a missing source.");
+                if (expression.TransformKind == GraphTransformKind.Composition &&
+                    (expression.InnerExpressionId is not Guid innerId || !expressionIds.Contains(innerId)))
+                    issues.Add($"Graph expression {expression.Id} references a missing inner function.");
+            }
+            var transformState = new Dictionary<Guid, byte>();
+            bool VisitExpression(Guid id)
+            {
+                if (transformState.TryGetValue(id, out byte current)) return current == 1;
+                transformState[id] = 1;
+                var expression = expressions.FirstOrDefault(value => value.Id == id);
+                if (expression is not null)
+                {
+                    if (expression.SourceExpressionId is Guid sourceId && expressionIds.Contains(sourceId) && VisitExpression(sourceId))
+                        return true;
+                    if (expression.InnerExpressionId is Guid innerId && expressionIds.Contains(innerId) && VisitExpression(innerId))
+                        return true;
+                }
+                transformState[id] = 2;
+                return false;
+            }
+            if (expressionIds.Any(VisitExpression))
+                issues.Add($"Graph {graph.Id} has a cyclic function transformation.");
         }
         foreach (var widget in threeD)
         {
@@ -115,7 +150,9 @@ public static class GeometryDocumentIntegrity
         {
             if (widget.Id == Guid.Empty) issues.Add("A statistics workspace has an empty ID.");
             if (!double.IsFinite(widget.X) || !double.IsFinite(widget.Y) || !double.IsFinite(widget.Width) ||
-                !double.IsFinite(widget.Height) || widget.Width < 160 || widget.Height < 120 || !Enum.IsDefined(widget.ChartKind))
+                !double.IsFinite(widget.Height) || widget.Width < 160 || widget.Height < 120 ||
+                !Enum.IsDefined(widget.ChartKind) || !Enum.IsDefined(widget.DataKind) ||
+                !Enum.IsDefined(widget.InputMode))
                 issues.Add($"Statistics workspace {widget.Id} is invalid.");
             if (widget.Data is null) issues.Add($"Statistics workspace {widget.Id} has null data.");
         }
@@ -127,11 +164,20 @@ public static class GeometryDocumentIntegrity
                 if (!itemIds.Contains(itemId)) issues.Add($"Group {group.Id} references missing geometry {itemId}.");
         }
         foreach (var text in texts)
+        {
             if (text.Id == Guid.Empty || !Enum.IsDefined(text.Kind) || string.IsNullOrWhiteSpace(text.Name) ||
                 string.IsNullOrWhiteSpace(text.Text) || text.Text.Length > 20_000 ||
                 new[] { text.X, text.Y, text.Width, text.Height, text.FontSize, text.Opacity }.Any(value => !double.IsFinite(value)) ||
                 text.Width < 40 || text.Height < 28 || text.FontSize < 6 || text.Opacity is < 0 or > 1)
                 issues.Add($"Text widget {text.Id} is invalid.");
+            if (text.VariationTable is { } variation &&
+                (text.Kind != TextWidgetKind.VariationTable || variation.Boundaries is null ||
+                 variation.Intervals is null || variation.Boundaries.Count < 2 ||
+                 variation.Intervals.Count != variation.Boundaries.Count - 1 ||
+                 string.IsNullOrWhiteSpace(variation.FunctionName) ||
+                 variation.Intervals.Any(interval => !Enum.IsDefined(interval.Direction))))
+                issues.Add($"Variation table {text.Id} is invalid.");
+        }
         foreach (var image in images)
             if (image.Id == Guid.Empty || string.IsNullOrWhiteSpace(image.AssetKey) ||
                 image.AssetKey.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
