@@ -13,10 +13,19 @@ namespace MathNote.Desktop;
 public partial class MainWindow
 {
     private enum NotebookElementDrag { None, MoveText, ResizeText, MoveImage, ResizeImage }
+    private enum ImageResizeHandle
+    {
+        None,
+        TopLeft, Top, TopRight,
+        Right,
+        BottomRight, Bottom, BottomLeft,
+        Left
+    }
 
     private Guid? _selectedTextWidgetId;
     private Guid? _selectedImageWidgetId;
     private NotebookElementDrag _notebookElementDrag;
+    private ImageResizeHandle _imageResizeHandle;
     private Point _notebookElementDragStart;
     private double _elementStartX, _elementStartY, _elementStartWidth, _elementStartHeight;
     private bool _notebookElementChanged;
@@ -44,7 +53,7 @@ public partial class MainWindow
                 Child = new Image { Source = bitmap, Stretch = Stretch.Uniform, IsHitTestVisible = false }
             }, widget.X, widget.Y);
             if (_selectedImageWidgetId == widget.Id && !widget.IsLocked)
-                RenderElementResizeHandle(widget.X + widget.Width, widget.Y + widget.Height);
+                RenderImageResizeHandles(widget);
         }
         foreach (var widget in _document.TextWidgets)
         {
@@ -123,6 +132,37 @@ public partial class MainWindow
         IsHitTestVisible = false
     }, x - 7, y - 7);
 
+    private void RenderImageResizeHandles(ImageWidget image)
+    {
+        double left = image.X, top = image.Y;
+        double right = image.X + image.Width, bottom = image.Y + image.Height;
+        double centerX = image.X + image.Width / 2, centerY = image.Y + image.Height / 2;
+
+        RenderImageCornerHandle(left, top);
+        RenderImageCornerHandle(right, top);
+        RenderImageCornerHandle(right, bottom);
+        RenderImageCornerHandle(left, bottom);
+        RenderImageEdgeHandle(centerX, top, horizontal: true);
+        RenderImageEdgeHandle(right, centerY, horizontal: false);
+        RenderImageEdgeHandle(centerX, bottom, horizontal: true);
+        RenderImageEdgeHandle(left, centerY, horizontal: false);
+    }
+
+    private void RenderImageCornerHandle(double x, double y) => AddForegroundChild(new Ellipse
+    {
+        Width = 14, Height = 14,
+        Fill = Brushes.White, Stroke = BrushOf("#4F46E5"), StrokeThickness = 2.5,
+        IsHitTestVisible = false
+    }, x - 7, y - 7);
+
+    private void RenderImageEdgeHandle(double x, double y, bool horizontal) => AddForegroundChild(new Rectangle
+    {
+        Width = horizontal ? 14 : 9, Height = horizontal ? 9 : 14,
+        RadiusX = 2, RadiusY = 2,
+        Fill = Brushes.White, Stroke = BrushOf("#4F46E5"), StrokeThickness = 2,
+        IsHitTestVisible = false
+    }, x - (horizontal ? 7 : 4.5), y - (horizontal ? 4.5 : 7));
+
     private static BitmapSource? DecodeBitmap(byte[] bytes)
     {
         try
@@ -150,11 +190,47 @@ public partial class MainWindow
     private static bool NearResizeHandle(double x, double y, double width, double height, Point point) =>
         System.Math.Abs(point.X - (x + width)) <= 14 && System.Math.Abs(point.Y - (y + height)) <= 14;
 
+    private static ImageResizeHandle HitImageResizeHandle(ImageWidget image, Point point)
+    {
+        const double radius = 14;
+        double left = image.X, top = image.Y;
+        double right = image.X + image.Width, bottom = image.Y + image.Height;
+        double centerX = image.X + image.Width / 2, centerY = image.Y + image.Height / 2;
+
+        if (Near(left, top)) return ImageResizeHandle.TopLeft;
+        if (Near(right, top)) return ImageResizeHandle.TopRight;
+        if (Near(right, bottom)) return ImageResizeHandle.BottomRight;
+        if (Near(left, bottom)) return ImageResizeHandle.BottomLeft;
+        if (Near(centerX, top)) return ImageResizeHandle.Top;
+        if (Near(right, centerY)) return ImageResizeHandle.Right;
+        if (Near(centerX, bottom)) return ImageResizeHandle.Bottom;
+        if (Near(left, centerY)) return ImageResizeHandle.Left;
+        return ImageResizeHandle.None;
+
+        bool Near(double x, double y) =>
+            System.Math.Abs(point.X - x) <= radius && System.Math.Abs(point.Y - y) <= radius;
+    }
+
     private bool TryBeginNotebookElementInteraction(Point location, int clickCount)
     {
         if (_document is null) return false;
-        var text = HitTextWidget(location);
-        var image = text is null ? HitImageWidget(location) : null;
+        TextWidget? text = null;
+        ImageWidget? image = null;
+        ImageResizeHandle imageHandle = ImageResizeHandle.None;
+        if (_selectedImageWidgetId is Guid selectedImageId &&
+            _document.ImageWidgets.FirstOrDefault(value => value.Id == selectedImageId) is { IsLocked: false } selectedImage &&
+            (selectedImage.IsVisible || _tool == ToolMode.ShowHideObject) &&
+            (imageHandle = HitImageResizeHandle(selectedImage, location)) != ImageResizeHandle.None)
+        {
+            // Handles straddle the image border, so test the selected image's chrome
+            // before testing the image rectangle itself.
+            image = selectedImage;
+        }
+        else
+        {
+            text = HitTextWidget(location);
+            image = text is null ? HitImageWidget(location) : null;
+        }
         if (text is null && image is null) return false;
 
         ClearGeometrySelection();
@@ -163,6 +239,7 @@ public partial class MainWindow
         _notebookElementDragStart = location;
         if (text is not null)
         {
+            _imageResizeHandle = ImageResizeHandle.None;
             _selectedTextWidgetId = text.Id; _selectedImageWidgetId = null;
             if (clickCount >= 2 && !text.IsLocked) EditTextWidget(text);
             _elementStartX = text.X; _elementStartY = text.Y;
@@ -175,12 +252,18 @@ public partial class MainWindow
         else
         {
             _selectedImageWidgetId = image!.Id; _selectedTextWidgetId = null;
+            _imageResizeHandle = imageHandle;
             _elementStartX = image.X; _elementStartY = image.Y;
             _elementStartWidth = image.Width; _elementStartHeight = image.Height;
             _notebookElementDrag = image.IsLocked ? NotebookElementDrag.None :
-                NearResizeHandle(image.X, image.Y, image.Width, image.Height, location)
+                imageHandle != ImageResizeHandle.None
                     ? NotebookElementDrag.ResizeImage : NotebookElementDrag.MoveImage;
-            _viewModel.StatusText = image.IsLocked ? "Image selected • locked" : "Image selected • drag to move or resize";
+            _viewModel.StatusText = image.IsLocked ? "Image selected • locked" :
+                imageHandle == ImageResizeHandle.None
+                    ? "Image selected • drag to move; use edge handles for width or height"
+                    : IsCornerHandle(imageHandle)
+                        ? "Resize image • corner handles preserve proportions"
+                        : "Resize image • edge handles adjust one dimension";
         }
         if (_notebookElementDrag != NotebookElementDrag.None) Board.CaptureMouse();
         RenderNotebook();
@@ -217,15 +300,7 @@ public partial class MainWindow
                 break;
             case NotebookElementDrag.ResizeImage:
                 if (_document.ImageWidgets.FirstOrDefault(value => value.Id == _selectedImageWidgetId) is { } resizeImage)
-                {
-                    double ratio = _elementStartHeight <= 0 ? 1 : _elementStartWidth / _elementStartHeight;
-                    double width = System.Math.Clamp(_elementStartWidth + delta.X, 40, PageWidth - resizeImage.X);
-                    double height = width / ratio;
-                    int page = PageIndexForY(resizeImage.Y);
-                    double remaining = PageHeightAt(page) - (resizeImage.Y - PageTop(page));
-                    if (height > remaining) { height = remaining; width = height * ratio; }
-                    resizeImage.Width = width; resizeImage.Height = System.Math.Max(40, height);
-                }
+                    ResizeImageFromHandle(resizeImage, delta);
                 break;
         }
         _notebookElementChanged = true;
@@ -245,6 +320,7 @@ public partial class MainWindow
     {
         if (_notebookElementDrag == NotebookElementDrag.None) return false;
         _notebookElementDrag = NotebookElementDrag.None;
+        _imageResizeHandle = ImageResizeHandle.None;
         if (Board.IsMouseCaptured) Board.ReleaseMouseCapture();
         if (_notebookElementChanged) RecordChange();
         _notebookElementChanged = false;
@@ -253,6 +329,16 @@ public partial class MainWindow
 
     private bool UpdateNotebookElementPointer(Point location)
     {
+        if (_document is not null && _selectedImageWidgetId is Guid selectedImageId &&
+            _document.ImageWidgets.FirstOrDefault(value => value.Id == selectedImageId) is { IsLocked: false } selectedImage)
+        {
+            ImageResizeHandle handle = HitImageResizeHandle(selectedImage, location);
+            if (handle != ImageResizeHandle.None)
+            {
+                Board.Cursor = CursorForImageHandle(handle);
+                return true;
+            }
+        }
         var text = HitTextWidget(location);
         if (text is not null)
         {
@@ -262,10 +348,72 @@ public partial class MainWindow
         }
         var image = HitImageWidget(location);
         if (image is null) return false;
-        Board.Cursor = !image.IsLocked && NearResizeHandle(image.X, image.Y, image.Width, image.Height, location)
-            ? Cursors.SizeNWSE : Cursors.Hand;
+        Board.Cursor = Cursors.Hand;
         return true;
     }
+
+    private void ResizeImageFromHandle(ImageWidget image, Vector delta)
+    {
+        const double minimumSize = 40;
+        int page = PageIndexForY(_elementStartY + _elementStartHeight / 2);
+        double pageTop = PageTop(page), pageBottom = pageTop + PageHeightAt(page);
+        double startRight = _elementStartX + _elementStartWidth;
+        double startBottom = _elementStartY + _elementStartHeight;
+
+        switch (_imageResizeHandle)
+        {
+            case ImageResizeHandle.Left:
+                image.X = System.Math.Clamp(_elementStartX + delta.X, 0, startRight - minimumSize);
+                image.Width = startRight - image.X;
+                return;
+            case ImageResizeHandle.Right:
+                image.X = _elementStartX;
+                image.Width = System.Math.Clamp(_elementStartWidth + delta.X, minimumSize, PageWidth - _elementStartX);
+                return;
+            case ImageResizeHandle.Top:
+                image.Y = System.Math.Clamp(_elementStartY + delta.Y, pageTop, startBottom - minimumSize);
+                image.Height = startBottom - image.Y;
+                return;
+            case ImageResizeHandle.Bottom:
+                image.Y = _elementStartY;
+                image.Height = System.Math.Clamp(_elementStartHeight + delta.Y, minimumSize, pageBottom - _elementStartY);
+                return;
+        }
+
+        if (!IsCornerHandle(_imageResizeHandle)) return;
+        double horizontalDirection = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.BottomLeft ? -1 : 1;
+        double verticalDirection = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.TopRight ? -1 : 1;
+        double denominator = _elementStartWidth * _elementStartWidth + _elementStartHeight * _elementStartHeight;
+        double scale = denominator <= 0 ? 1 : 1 +
+            (horizontalDirection * delta.X * _elementStartWidth +
+             verticalDirection * delta.Y * _elementStartHeight) / denominator;
+        double minimumScale = System.Math.Max(minimumSize / _elementStartWidth, minimumSize / _elementStartHeight);
+        double maximumWidth = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.BottomLeft
+            ? startRight : PageWidth - _elementStartX;
+        double maximumHeight = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.TopRight
+            ? startBottom - pageTop : pageBottom - _elementStartY;
+        double maximumScale = System.Math.Min(maximumWidth / _elementStartWidth, maximumHeight / _elementStartHeight);
+        scale = System.Math.Clamp(scale, minimumScale, System.Math.Max(minimumScale, maximumScale));
+
+        image.Width = _elementStartWidth * scale;
+        image.Height = _elementStartHeight * scale;
+        image.X = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.BottomLeft
+            ? startRight - image.Width : _elementStartX;
+        image.Y = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.TopRight
+            ? startBottom - image.Height : _elementStartY;
+    }
+
+    private static bool IsCornerHandle(ImageResizeHandle handle) => handle is
+        ImageResizeHandle.TopLeft or ImageResizeHandle.TopRight or
+        ImageResizeHandle.BottomRight or ImageResizeHandle.BottomLeft;
+
+    private static Cursor CursorForImageHandle(ImageResizeHandle handle) => handle switch
+    {
+        ImageResizeHandle.Left or ImageResizeHandle.Right => Cursors.SizeWE,
+        ImageResizeHandle.Top or ImageResizeHandle.Bottom => Cursors.SizeNS,
+        ImageResizeHandle.TopRight or ImageResizeHandle.BottomLeft => Cursors.SizeNESW,
+        _ => Cursors.SizeNWSE
+    };
 
     private bool TryShowNotebookElementContextMenu(Point location)
     {
@@ -462,9 +610,12 @@ public partial class MainWindow
     private bool EraseNotebookElementAt(Point location)
     {
         var text = HitTextWidget(location);
-        var image = text is null ? HitImageWidget(location) : null;
-        if (text is null && image is null) return false;
-        _selectedTextWidgetId = text?.Id; _selectedImageWidgetId = image?.Id;
+        // Images and generated/structured widgets are deliberate page assets, not
+        // erasable marks. Value tables, variation tables and equation boxes can only
+        // be removed after selection via Backspace/Delete or the right-click menu.
+        if (text is null || text.Kind != TextWidgetKind.Text) return false;
+        _selectedTextWidgetId = text.Id;
+        _selectedImageWidgetId = null;
         return DeleteSelectedNotebookElement();
     }
 
