@@ -67,6 +67,47 @@
             <Setter Property="FontSize" Value="16" />
         </Style>
 
+        <Style x:Key="DialogPrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="38" />
+            <Setter Property="MinWidth" Value="96" />
+            <Setter Property="Padding" Value="18,0" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="Background" Value="#4F46E5" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="#4F46E5" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="#4338CA" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="#3730A3" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DialogSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonStyle}">
+            <Setter Property="Height" Value="38" />
+            <Setter Property="MinWidth" Value="96" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
         <Style x:Key="ToolGroupButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonStyle}">
             <Setter Property="Height" Value="44" />
             <Setter Property="MinWidth" Value="44" />
@@ -152,6 +193,7 @@
         </Style>
 
         <Style TargetType="MenuItem">
+            <EventSetter Event="PreviewStylusUp" Handler="ToolbarMenuItem_PreviewStylusUp" />
             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Cursor" Value="Hand" />
@@ -342,7 +384,7 @@
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarColumn" Width="248" />
+                <ColumnDefinition x:Name="SidebarColumn" Width="0" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
@@ -494,7 +536,10 @@
                 </Grid.RowDefinitions>
 
                 <Border Grid.Row="0" Background="White" BorderBrush="#E4E7EC" BorderThickness="1"
-                        CornerRadius="14" Margin="12,8,12,6" Padding="8,5">
+                        CornerRadius="14" Margin="12,8,12,6" Padding="8,5"
+                        Stylus.IsPressAndHoldEnabled="False" Stylus.IsFlicksEnabled="False"
+                        PreviewStylusDown="Toolbar_PreviewStylusDown"
+                        PreviewStylusUp="Toolbar_PreviewStylusUp">
                     <Border.Effect>
                         <DropShadowEffect Color="#334155" BlurRadius="12" ShadowDepth="2" Opacity="0.08" />
                     </Border.Effect>
@@ -597,13 +642,38 @@
                                     </Button.ContextMenu>
                                 </Button>
 
+                                <StackPanel x:Name="QuickInkPaletteHost" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Width="1" Height="28" Background="#E2E8F0" Margin="5,8,6,8" />
+                                    <StackPanel x:Name="QuickInkPalette" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource ToolGroupButtonStyle}" Width="30" MinWidth="30" Height="40"
+                                                Margin="1,0" Padding="0" Tag="#111827" ToolTip="Black ink" Click="QuickInkColor_Click">
+                                            <Ellipse Width="18" Height="18" Fill="#111827" Stroke="#0F172A" StrokeThickness="1" />
+                                        </Button>
+                                        <Button Style="{StaticResource ToolGroupButtonStyle}" Width="30" MinWidth="30" Height="40"
+                                                Margin="1,0" Padding="0" Tag="#2563EB" ToolTip="Blue ink" Click="QuickInkColor_Click">
+                                            <Ellipse Width="18" Height="18" Fill="#2563EB" Stroke="#1D4ED8" StrokeThickness="1" />
+                                        </Button>
+                                        <Button Style="{StaticResource ToolGroupButtonStyle}" Width="30" MinWidth="30" Height="40"
+                                                Margin="1,0" Padding="0" Tag="#DC2626" ToolTip="Red ink" Click="QuickInkColor_Click">
+                                            <Ellipse Width="18" Height="18" Fill="#DC2626" Stroke="#B91C1C" StrokeThickness="1" />
+                                        </Button>
+                                        <Button Style="{StaticResource ToolGroupButtonStyle}" Width="30" MinWidth="30" Height="40"
+                                                Margin="1,0" Padding="0" Tag="#16A34A" ToolTip="Green ink" Click="QuickInkColor_Click">
+                                            <Ellipse Width="18" Height="18" Fill="#16A34A" Stroke="#15803D" StrokeThickness="1" />
+                                        </Button>
+                                        <Button Style="{StaticResource ToolGroupButtonStyle}" Width="30" MinWidth="30" Height="40"
+                                                Margin="1,0" Padding="0" Tag="#FACC15" ToolTip="Yellow ink" Click="QuickInkColor_Click">
+                                            <Ellipse Width="18" Height="18" Fill="#FACC15" Stroke="#CA8A04" StrokeThickness="1" />
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+
                                 <Button x:Name="PointGroupButton" Style="{StaticResource ToolGroupButtonStyle}"
                                         Width="48" MinWidth="48" Content="{local:ToolIcon Key=group-point, Size=28}" ToolTip="Point tools"
                                         MouseEnter="ToolGroup_MouseEnter" Click="ToolGroup_Click">
                                     <Button.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="Point" Icon="{local:ToolIcon Key=point}" Tag="Point" Click="Tool_Click" />
-                                            <MenuItem Header="Point on object" Icon="{local:ToolIcon Key=point-on-object}" Tag="PointOnObject" Click="Tool_Click" />
                                             <MenuItem Header="Attach / detach point" Icon="{local:ToolIcon Key=attach-detach-point}" Tag="AttachDetach" Click="Tool_Click" />
                                             <MenuItem Header="Intersect" Icon="{local:ToolIcon Key=intersect}" Tag="Intersect" Click="Tool_Click" />
                                             <MenuItem Header="Midpoint or centre" Icon="{local:ToolIcon Key=midpoint-centre}" Tag="Midpoint" Click="Tool_Click" />

@@ -27,7 +27,7 @@ public partial class MainWindow : Window
 {
     private const double PageWidth = 920;
     private const double PageHeight = 1300;
-    private const double PageGap = 24;
+    private const double PageGap = 0;
     private const int MaximumPages = 80;
     private const int WmMouseHWheel = 0x020E;
     private static readonly Guid StrokePageIdProperty = new("7B34D019-8BA9-44A9-8F55-8C32D10D91E8");
@@ -59,6 +59,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _groupHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(380) };
     private readonly DispatcherTimer _animationTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _zoomIdleTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
+    private readonly DispatcherTimer _scrollAnimationTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer _toolHintTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly ScaleTransform _scale = new(1, 1);
     private readonly Stack<CanvasSnapshot> _undo = new();
     private readonly Stack<CanvasSnapshot> _redo = new();
@@ -106,8 +108,15 @@ public partial class MainWindow : Window
     private int _revision;
     private double _zoomTarget = 1;
     private bool _zoomGestureActive;
+    private bool _smoothScrollActive;
+    private bool _initialEditorViewPending = true;
+    private double _smoothHorizontalTarget;
+    private double _smoothVerticalTarget;
+    private long _lastVerticalWheelAt;
+    private long _lastHorizontalWheelAt;
     private HwndSource? _windowSource;
     private Button? _hoverGroupButton;
+    private ButtonBase? _toolbarStylusButton;
     private enum InkResizeHandle
     {
         TopLeft,
@@ -185,6 +194,12 @@ public partial class MainWindow : Window
         };
         _animationTimer.Tick += (_, _) => AdvanceGeometryAnimation();
         _animationTimer.Start();
+        _scrollAnimationTimer.Tick += SmoothScroll_Tick;
+        _toolHintTimer.Tick += (_, _) =>
+        {
+            _toolHintTimer.Stop();
+            ToolHint.Visibility = Visibility.Collapsed;
+        };
         _zoomIdleTimer.Tick += (_, _) =>
         {
             _zoomIdleTimer.Stop();
@@ -208,6 +223,8 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _zoomIdleTimer.Stop();
+        _scrollAnimationTimer.Stop();
+        _toolHintTimer.Stop();
         _windowSource?.RemoveHook(WindowMessageHook);
         _windowSource = null;
         base.OnClosed(e);
@@ -225,11 +242,73 @@ public partial class MainWindow : Window
                 : null;
         if (target is null) return IntPtr.Zero;
 
-        double next = System.Math.Clamp(target.HorizontalOffset + delta, 0, target.ScrollableWidth);
-        if (System.Math.Abs(next - target.HorizontalOffset) < 0.01) return IntPtr.Zero;
-        target.ScrollToHorizontalOffset(next);
+        if (ReferenceEquals(target, BoardScroller))
+            QueueBoardSmoothScroll(CalibratedScrollDistance(delta, ref _lastHorizontalWheelAt), 0);
+        else
+            target.ScrollToHorizontalOffset(System.Math.Clamp(
+                target.HorizontalOffset + delta, 0, target.ScrollableWidth));
         handled = true;
         return IntPtr.Zero;
+    }
+
+    private static double CalibratedScrollDistance(int delta, ref long previousEventAt)
+    {
+        long now = Environment.TickCount64;
+        long elapsed = previousEventAt == 0 ? long.MaxValue : now - previousEventAt;
+        previousEventAt = now;
+        int magnitude = System.Math.Abs(delta);
+
+        // A physical wheel normally reports isolated 120-unit notches. Precision
+        // touchpads report smaller deltas or a dense burst of wheel messages.
+        // Give the wheel a useful page-reading step while damping touchpad bursts.
+        bool precisionGesture = magnitude < 120 || magnitude % 120 != 0 || elapsed < 55;
+        return precisionGesture
+            ? delta * 0.24
+            : System.Math.Sign(delta) * 150 * System.Math.Max(1, magnitude / 120d);
+    }
+
+    private void QueueBoardSmoothScroll(double horizontalDelta, double verticalDelta)
+    {
+        if (!_smoothScrollActive)
+        {
+            _smoothHorizontalTarget = BoardScroller.HorizontalOffset;
+            _smoothVerticalTarget = BoardScroller.VerticalOffset;
+            _smoothScrollActive = true;
+        }
+
+        // Keep a precision-touchpad burst responsive without allowing a large
+        // event backlog to continue scrolling after the fingers have stopped.
+        double horizontalLead = System.Math.Clamp(
+            _smoothHorizontalTarget + horizontalDelta - BoardScroller.HorizontalOffset, -420, 420);
+        double verticalLead = System.Math.Clamp(
+            _smoothVerticalTarget + verticalDelta - BoardScroller.VerticalOffset, -520, 520);
+        _smoothHorizontalTarget = System.Math.Clamp(
+            BoardScroller.HorizontalOffset + horizontalLead, 0, BoardScroller.ScrollableWidth);
+        _smoothVerticalTarget = System.Math.Clamp(
+            BoardScroller.VerticalOffset + verticalLead, 0, BoardScroller.ScrollableHeight);
+        _scrollAnimationTimer.Start();
+    }
+
+    private void SmoothScroll_Tick(object? sender, EventArgs e)
+    {
+        const double response = 0.38;
+        double horizontal = BoardScroller.HorizontalOffset;
+        double vertical = BoardScroller.VerticalOffset;
+        double horizontalRemaining = _smoothHorizontalTarget - horizontal;
+        double verticalRemaining = _smoothVerticalTarget - vertical;
+        double nextHorizontal = System.Math.Abs(horizontalRemaining) < 0.4
+            ? _smoothHorizontalTarget : horizontal + horizontalRemaining * response;
+        double nextVertical = System.Math.Abs(verticalRemaining) < 0.4
+            ? _smoothVerticalTarget : vertical + verticalRemaining * response;
+        BoardScroller.ScrollToHorizontalOffset(nextHorizontal);
+        BoardScroller.ScrollToVerticalOffset(nextVertical);
+
+        if (System.Math.Abs(_smoothHorizontalTarget - nextHorizontal) >= 0.4 ||
+            System.Math.Abs(_smoothVerticalTarget - nextVertical) >= 0.4)
+            return;
+        _scrollAnimationTimer.Stop();
+        _smoothScrollActive = false;
+        if (_document is not null) RefreshPageList(CurrentPageIndex());
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e) =>
@@ -484,6 +563,11 @@ public partial class MainWindow : Window
             ApplyDefaultToolbarWorkspace();
             BoardScroller.ScrollToVerticalOffset(0);
             _lastBoardVerticalOffset = 0;
+            if (_initialEditorViewPending)
+            {
+                _initialEditorViewPending = false;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ApplyInitialEditorView);
+            }
             _autoPageAppendArmed = true;
             _viewModel.StatusText = migrated
                 ? "Legacy v0.1 notebook migrated to page 1 • save is pending"
@@ -1080,6 +1164,73 @@ public partial class MainWindow : Window
         }
     }
 
+    private void Toolbar_PreviewStylusDown(object sender, StylusDownEventArgs e)
+    {
+        ButtonBase? button = FindAncestor<ButtonBase>(e.OriginalSource as DependencyObject);
+        if (button is not { IsEnabled: true, IsVisible: true }) return;
+
+        // A group menu opened on pen-down is commonly dismissed again by the
+        // matching pen-up packet. Mirror normal mouse semantics: arm on down and
+        // activate on up, without changing the canvas pressure pipeline.
+        _toolbarStylusButton = button;
+        button.Focus();
+        button.CaptureStylus();
+        e.Handled = true;
+    }
+
+    private void Toolbar_PreviewStylusUp(object sender, StylusEventArgs e)
+    {
+        ButtonBase? armed = _toolbarStylusButton;
+        _toolbarStylusButton = null;
+        if (armed is null) return;
+        Point release = e.GetPosition(armed);
+        bool releasedInside = release.X >= 0 && release.Y >= 0 &&
+            release.X <= armed.ActualWidth && release.Y <= armed.ActualHeight;
+        armed.ReleaseStylusCapture();
+        if (releasedInside && armed.IsEnabled && armed.IsVisible)
+            armed.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, armed));
+        e.Handled = true;
+    }
+
+    private void ToolbarMenuItem_PreviewStylusUp(object sender, StylusEventArgs e)
+    {
+        if (sender is not MenuItem { IsEnabled: true } item || item.HasItems) return;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+
+        ItemsControl? owner = ItemsControl.ItemsControlFromItemContainer(item);
+        while (owner is MenuItem parent)
+            owner = ItemsControl.ItemsControlFromItemContainer(parent);
+        if (owner is ContextMenu menu) menu.IsOpen = false;
+        e.Handled = true;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null && current is not T)
+            current = current is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        return current as T;
+    }
+
+    private void QuickInkColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string hex }) return;
+        Color color;
+        try { color = (Color)ColorConverter.ConvertFromString(hex); }
+        catch (FormatException) { return; }
+
+        bool highlighter = _tool == ToolMode.Highlighter;
+        if (highlighter) _highlighterColor = color;
+        else _penColor = color;
+        if (_tool is ToolMode.Pen or ToolMode.Highlighter) ApplyInkStyle();
+        else UpdateInkToolVisuals();
+        SaveInkPreferences();
+        _viewModel.StatusText = highlighter
+            ? $"Highlighter colour: {hex}"
+            : $"Pen colour: {hex}";
+    }
+
     private void ToolGroup_MouseEnter(object sender, MouseEventArgs e)
     {
         if (sender is not Button button) return;
@@ -1182,7 +1333,7 @@ public partial class MainWindow : Window
         });
     }
 
-    private bool _sidebarVisible = true;
+    private bool _sidebarVisible;
 
     private void SidebarToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -1270,7 +1421,8 @@ public partial class MainWindow : Window
                 ToolMode.CircleThreePoints => "Circle through 3 points: select three non-collinear points",
                 ToolMode.Compass => "Compass: select a segment, circle, or two points to copy a radius",
                 ToolMode.Midpoint => "Center: click two points, a polygon, or a circle",
-                ToolMode.PointOnObject => "Point on object: click a line, segment, ray, or circle",
+                ToolMode.Point => "Point: click empty paper, an object, or a crossing to create the appropriate point",
+                ToolMode.PointOnObject => "Point: click empty paper for a free point, or click a line or circle for a constrained point",
                 ToolMode.AttachDetach => "Attach/detach: select a point, then an object",
                 ToolMode.Line => "Line: select two points; the line extends across the page",
                 ToolMode.Ray => "Ray: select its endpoint, then a point that sets the direction",
@@ -1306,8 +1458,8 @@ public partial class MainWindow : Window
             ToolMode.Eraser => ("Eraser", "Touch a continuous ink stroke to remove the whole stroke, or drag across geometry to delete objects."),
             ToolMode.RegionEraser => ("Region eraser", "Drag across handwriting to remove only the touched area. Geometry stays unchanged."),
             ToolMode.InkSelect => ("Select ink", "Drag a selection around handwritten strokes."),
-            ToolMode.Point => ("Point", "Select a position to create a point."),
-            ToolMode.PointOnObject => ("Point on object", "Select a line, segment, ray, or circle."),
+            ToolMode.Point => ("Point", "Click empty paper for a free point, an object for a constrained point, or a crossing for an intersection."),
+            ToolMode.PointOnObject => ("Point", "Click empty paper for a free point, or click a line, segment, ray, or circle for a point that moves along it."),
             ToolMode.AttachDetach => ("Attach / detach point", "Select a point, then an object. Select an attached point to detach it."),
             ToolMode.Midpoint => ("Midpoint or centre", "Select two points, a segment, a polygon edge, polygon interior, or a circle."),
             ToolMode.Intersect => ("Intersect", "Select two lines, rays, or segments."),
@@ -1368,6 +1520,28 @@ public partial class MainWindow : Window
         ToolHintTitle.Text = title;
         ToolHintBody.Text = body;
         ToolHint.Visibility = Visibility.Visible;
+        _toolHintTimer.Stop();
+        _toolHintTimer.Start();
+    }
+
+    private void ApplyInitialEditorView()
+    {
+        if (_document is null) return;
+
+        // Start in a distraction-free, width-fitted reading view. This is only
+        // applied once per app session so switching notebooks does not discard
+        // a zoom level or sidebar state deliberately chosen by the user.
+        _sidebarVisible = false;
+        SidebarColumn.Width = new GridLength(0);
+        UpdateLayout();
+        double viewportWidth = BoardScroller.ViewportWidth > 0
+            ? BoardScroller.ViewportWidth
+            : System.Math.Max(PageWidth, ActualWidth);
+        SetZoom((viewportWidth - 84) / PageWidth);
+        BoardScroller.UpdateLayout();
+        BoardScroller.ScrollToHorizontalOffset(0);
+        BoardScroller.ScrollToVerticalOffset(0);
+        _lastBoardVerticalOffset = 0;
     }
 
     private void UpdateToolGroupState()
@@ -1408,14 +1582,15 @@ public partial class MainWindow : Window
     private void ApplyInkStyle()
     {
         var attrs = Board.DefaultDrawingAttributes.Clone();
+        bool pen = _tool == ToolMode.Pen;
         bool highlighter = _tool == ToolMode.Highlighter;
         attrs.Color = highlighter ? _highlighterColor : _penColor;
         attrs.IsHighlighter = highlighter;
         attrs.Width = highlighter ? _highlighterWidth : _penWidth;
         attrs.Height = highlighter ? _highlighterWidth : _penWidth;
         attrs.FitToCurve = true;
-        attrs.IgnorePressure = highlighter || !_penPressureEnabled;
-        Board.ConfigurePressure(!highlighter && _penPressureEnabled, _penPressureProfile);
+        attrs.IgnorePressure = !pen || !_penPressureEnabled;
+        Board.ConfigurePressure(pen && _penPressureEnabled, _penPressureProfile);
         Board.DefaultDrawingAttributes = attrs;
         UpdateInkToolVisuals();
     }
@@ -1818,6 +1993,18 @@ public partial class MainWindow : Window
             ToolMode.InkSelect => ToolMode.InkSelect,
             _ => ToolMode.Pen
         }, 27);
+        if (QuickInkPalette is not null)
+        {
+            string activeHex = $"#{active.R:X2}{active.G:X2}{active.B:X2}";
+            foreach (Button button in QuickInkPalette.Children.OfType<Button>())
+            {
+                bool selected = string.Equals(button.Tag as string, activeHex,
+                    StringComparison.OrdinalIgnoreCase);
+                button.BorderBrush = BrushOf(selected ? "#4F46E5" : "#E2E8F0");
+                button.Background = BrushOf(selected ? "#EEF2FF" : "#F8FAFC");
+                button.BorderThickness = new Thickness(selected ? 2 : 1);
+            }
+        }
     }
 
     private sealed record PageContent(
@@ -2757,24 +2944,35 @@ public partial class MainWindow : Window
         if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift &&
             (Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
         {
-            double next = System.Math.Clamp(BoardScroller.HorizontalOffset - e.Delta,
-                0, BoardScroller.ScrollableWidth);
-            BoardScroller.ScrollToHorizontalOffset(next);
+            QueueBoardSmoothScroll(
+                -CalibratedScrollDistance(e.Delta, ref _lastHorizontalWheelAt), 0);
             e.Handled = true;
             return;
         }
 
         Point position = e.GetPosition(Board);
+        if (TryHandleAdvancedWheel(position, e.Delta))
+        {
+            e.Handled = true;
+            return;
+        }
         if (TryZoomSelectedGraph(position, e.Delta))
         {
             e.Handled = true;
             return;
         }
 
-        if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control) return;
-        Point viewportAnchor = e.GetPosition(BoardScroller);
-        double factor = System.Math.Exp(e.Delta * 0.0008);
-        SetZoom(_zoomTarget * factor, position, viewportAnchor);
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            Point viewportAnchor = e.GetPosition(BoardScroller);
+            double factor = System.Math.Exp(e.Delta * 0.0008);
+            SetZoom(_zoomTarget * factor, position, viewportAnchor);
+            e.Handled = true;
+            return;
+        }
+
+        QueueBoardSmoothScroll(0,
+            -CalibratedScrollDistance(e.Delta, ref _lastVerticalWheelAt));
         e.Handled = true;
     }
 

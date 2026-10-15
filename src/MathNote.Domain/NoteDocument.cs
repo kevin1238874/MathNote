@@ -475,6 +475,9 @@ public sealed class GeometryPoint
     public double LabelOffsetX { get; set; } = 9;
     public double LabelOffsetY { get; set; } = -20;
     public List<Guid> Parents { get; set; } = new();
+    // The owning line/segment/ray/circle keeps the movement domain unambiguous.
+    // Older notebooks may leave this null and are resolved from Parents.
+    public Guid? ConstraintItemId { get; set; }
     // Generic parameters used by constrained points (line t, circle angle,
     // regular-polygon vertex index/count, or fixed x/y offset).
     public double Parameter1 { get; set; }
@@ -487,7 +490,8 @@ public sealed class GeometryPoint
         IsVisible = IsVisible, IsLocked = IsLocked, ShowTrace = ShowTrace, IsAnimating = IsAnimating,
         Trace = Trace.Select(value => value.Copy()).ToList(),
         LabelOffsetX = LabelOffsetX, LabelOffsetY = LabelOffsetY,
-        Parents = new List<Guid>(Parents), Parameter1 = Parameter1, Parameter2 = Parameter2
+        Parents = new List<Guid>(Parents), ConstraintItemId = ConstraintItemId,
+        Parameter1 = Parameter1, Parameter2 = Parameter2
     };
 }
 

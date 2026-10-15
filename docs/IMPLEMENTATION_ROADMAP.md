@@ -1,6 +1,6 @@
 # MathNote implementation roadmap
 
-Updated: 2026-10-14
+Updated: 2026-10-16
 
 This document turns the product brief into verifiable delivery phases. A feature is marked
 `Complete` only when the end-to-end workflow works, persists correctly, and has a regression
@@ -22,11 +22,16 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 9. Professional UI and UX | Planned | The complete app is responsive, accessible, themeable and reliable across mouse, keyboard, touch, stylus, HiDPI and multi-monitor use |
 | 10. QA and distribution | Planned | Automated UI/recovery/performance checks and a signed, checksummed, update-capable Windows release pipeline are production-ready |
 | 11. Unified mathematical objects | Backlog | Graph, analysis and geometry objects share a consistent selectable, editable dependency model |
+| 11.1. Advanced geometry and geometry completion | Planned | Advanced 2D constructions, conics, loci, inversion and ambiguous selections are dependable, editable and dependency-aware |
 | 12. Projects and note library | Planned | Projects reliably contain and organize notes, with searchable management, migration, persistence and recovery coverage |
 | 13. Localization | Planned | The complete UI is localizable, Vietnamese is the default and switching languages is reliable and persistent |
 | 14. Functions, CAS and statistics completion | Planned | Function analysis, CAS and statistics workflows create correct, editable notebook objects with full persistence |
 | 15. Personalization | Planned | Users can safely personalize paper, watermark, pointer and decorative presentation without harming readability or export |
-| 16. AI tool orchestration | Future | AI can safely compose verified MathNote commands to create editable mathematical content after the underlying tools are complete |
+| 16. Integrated scientific calculator | Planned | A built-in calculator provides verified 580-style and 880-style scientific workflows, persistent state and direct note insertion |
+
+AI-assisted tool orchestration is intentionally outside the committed phase sequence. It remains
+a post-roadmap development direction after the underlying mathematics and command contracts are
+stable.
 
 ## Phase 0 audit
 
@@ -457,6 +462,12 @@ are bounded, and save/recovery never observes a partial transaction.
 - Refine touch and stylus input with palm rejection, tilt-aware brushes, pointer capture recovery
   and conflict-free pinch, pan and two-finger horizontal
   scrolling. Mouse and touchpad gestures retain equivalent fallbacks.
+- Add navigation sensitivity settings with independent mouse-wheel and precision-touchpad scroll
+  speeds, plus smooth-scroll/inertia controls and a one-click reset. Defaults must remain balanced
+  without configuration, and changing them must take effect immediately in the notebook preview.
+- Add contextual guidance settings with a master show/hide switch and a configurable display
+  duration. The current six-second default remains the zero-configuration behaviour, while users
+  can shorten, extend or keep guidance visible to match their familiarity and accessibility needs.
 - Run task-based usability and accessibility checks across the library, editor and export flows;
   convert repeated interaction failures into regression checks where automation is practical.
 
@@ -505,6 +516,43 @@ uninstall and update recovery are verified; and GitHub Release creation is repro
   model, allowing geometry tools to target plotted functions without conversion.
 - Add a full math-layout renderer and richer LaTeX editor beyond the lightweight LaTeX-friendly
   input normalisation and compiled preview delivered in the current graph editor.
+
+## Phase 11.1 planned delivery — advanced geometry and geometry completion
+
+Phase 11.1 finishes the remaining 2D geometry workflows after Phase 11 establishes a common
+mathematical-object and dependency model. The goal is dependable construction behaviour inside a
+notebook, not an attempt to reproduce every feature of a separate dynamic-geometry product.
+
+- Complete tangents to circles and conics, and normals wherever they are mathematically defined.
+  Inputs with zero, one or multiple valid results must be presented explicitly instead of silently
+  selecting an arbitrary construction.
+- Add loci driven by a dependent point or bounded parameter. Sampling, discontinuities and
+  invalid positions must be handled predictably, with a visible relationship to the driving
+  object and a safe complexity limit.
+- Complete circle inversion for points, lines and circles, including objects through the inversion
+  centre and other degenerate cases. Unsupported inputs must produce a clear explanation rather
+  than malformed geometry.
+- Finish authoring and editing for parabolas, hyperbolas and general conics, including the common
+  focus/directrix, centre/axis and multi-point construction forms, measurements and style controls.
+- Make intersections robust across lines, rays, segments, circles, conics and function graphs.
+  Finite-domain filtering, tangency, coincident objects and duplicate numerical roots must be
+  resolved consistently.
+- Add an algebra/properties inspector showing each object's definition, value or measurement,
+  dependencies, visibility, lock state and style. Editing a definition must use the same validated
+  construction pipeline as the canvas tools.
+- Refine hit testing, snapping and overlap selection. When several objects are valid under the
+  pointer, show a compact chooser with meaningful previews; tools such as Midpoint must prefer the
+  explicitly chosen edge and never substitute a polygon centroid.
+- Define cycle prevention, missing-parent behaviour and degeneracy recovery for the full geometry
+  dependency graph. Moving a parent through a temporarily invalid configuration must not corrupt
+  the construction or notebook package.
+- Add regression coverage for every construction, ambiguous selection, undo/redo, persistence,
+  copy/paste, PDF/image export and mouse, touch and stylus interaction.
+
+Phase 11.1 exit condition: advanced constructions remain mathematically correct, selectable,
+editable, dependency-aware, undoable and persistent across restart; ambiguous and degenerate
+inputs are handled explicitly; and geometry can interoperate with graph objects through the Phase
+11 unified model.
 
 ## Phase 12 planned delivery — projects and note library
 
@@ -635,7 +683,59 @@ Phase 15 exit condition: users can personalize a notebook's background, watermar
 decorative presentation, save/reopen/export it faithfully and reset to the standard MathNote look
 without modifying their mathematical content.
 
-## Phase 16 future delivery — AI tool orchestration
+## Phase 16 planned delivery — integrated scientific calculator
+
+Phase 16 adds a first-class scientific-calculator workspace inside MathNote. It should preserve
+the familiar speed and key-driven workflow of popular classroom calculators while using
+MathNote's own offline mathematics engine. Compatibility profiles may be described as
+`fx-580-style` and `fx-880-style`, but the application must not copy calculator firmware,
+proprietary assets, product casing or Casio branding, and must clearly state that MathNote is an
+independent product not affiliated with Casio.
+
+- Provide a dockable calculator that can also open in a compact floating or focused full-screen
+  layout. It must remain usable beside the current note, avoid covering the active writing area
+  where possible and support mouse, touch, stylus and physical-keyboard input.
+- Add a profile switcher for `fx-580-style` and `fx-880-style` workflows. Each profile defines its
+  visible keypad, menu organization, key sequences, available modes and result presentation.
+  Switching profile must preserve compatible memory safely, explain unavailable features and
+  never reinterpret an existing calculation silently.
+- Reproduce familiar scientific-calculator workflows, not the original firmware or exact visual
+  design. Include Calculate, Complex, Base-N, Matrix, Vector, Statistics, Distribution, Table and
+  Equation/Polynomial modes where supported by the selected profile.
+- Render natural textbook input and output for fractions, mixed numbers, powers, roots, logarithms,
+  trigonometry and calculus notation. Support exact forms using fractions, radicals and pi, a clear
+  exact/decimal toggle, scientific and engineering notation, configurable precision, and
+  degree/radian/grad angle modes.
+- Include coordinate and angle conversion, degrees-minutes-seconds, percentages, combinatorics,
+  random values, scientific constants, unit conversion and common memory operations. Every stateful
+  value must have an obvious reset path and a visible mode indicator.
+- Complete equation and polynomial solving, simultaneous linear systems, numerical solve,
+  numerical differentiation and integration, function tables, complex arithmetic, matrices,
+  vectors, Base-N/bitwise operations, descriptive statistics, regression and supported probability
+  distributions with explicit domain and convergence errors.
+- Maintain an editable calculation history with replay, correction, duplicate and clear actions.
+  Provide `Ans` and named memories, and persist calculator profile, mode, variables and history per
+  user or project according to an explicit setting.
+- Integrate bidirectionally with the notebook: send a selected expression to the calculator, and
+  insert an input, exact result, decimal result, equation, matrix, statistics summary or generated
+  value table back into the note as an editable object. Insertion must participate in normal
+  selection, layering, undo/redo, autosave and export.
+- Add discoverable keyboard shortcuts and an optional on-screen key legend. Focus, screen-reader
+  names, contrast, scalable key targets and keyboard-only operation must meet the accessibility
+  rules established in Phase 9.
+- Keep all core calculations deterministic and offline. Do not depend on physical-calculator ROMs
+  or emulation. Use independent implementations and verify results against published mathematical
+  examples and openly usable reference data.
+- Build a profile-parity regression suite covering representative key sequences, mode transitions,
+  exact/numeric conversions, error cases, solver convergence, history replay, state restoration and
+  insertion into/reopening from a notebook.
+
+Phase 16 exit condition: a user can choose either the 580-style or 880-style profile, complete the
+representative scientific, equation, matrix, vector, table and statistics workflows available in
+that profile, insert editable results into a note, close and reopen MathNote with the intended
+calculator state intact, and obtain mathematically verified results without proprietary firmware.
+
+## Future development — AI tool orchestration
 
 AI integration begins only after the underlying MathNote tools and their command contracts are
 complete. The AI is an orchestrator of verified application capabilities, not a separate drawing
@@ -660,6 +760,6 @@ engine and not a substitute for unfinished mathematics features.
   Automated tests must verify prompt-to-command mapping, malformed model output, unavailable tools,
   rollback and save/reopen behaviour of AI-created content.
 
-Phase 16 exit condition: a user can request a supported mathematical construction conversationally,
+Future AI exit condition: a user can request a supported mathematical construction conversationally,
 review the proposed actions and receive the same editable, dependency-aware result they would get
 by operating MathNote's tools manually, with reliable undo, persistence and privacy controls.

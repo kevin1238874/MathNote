@@ -81,6 +81,7 @@ public partial class MainWindow
         bool showInk = visible.Contains("Ink");
         NoteInkToolsPanel.Visibility = showInk && expandedInk ? Visibility.Visible : Visibility.Collapsed;
         InkGroupButton.Visibility = showInk && !expandedInk ? Visibility.Visible : Visibility.Collapsed;
+        QuickInkPaletteHost.Visibility = showInk ? Visibility.Visible : Visibility.Collapsed;
         ToolBarScroller.ScrollToHorizontalOffset(0);
     }
 

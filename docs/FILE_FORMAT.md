@@ -45,6 +45,11 @@ Example `manifest.json`:
 
 Geometry kind IDs remain append-only for compatibility: 0 segment, 1 rectangle, 2 ellipse, 3 preserved function card, 4 legacy triangle, 5 circle, 6 line, 7 ray, 8 polygon, 9 polyline, 10 vector, 11 semicircle, 12 circular arc, 13 circular sector, 14 angle and 15 measurement. Point kinds are also append-only and cover free points, centres/midpoints, line-line/line-circle/circle-circle intersections, line constraints, points on objects, regular-polygon vertices, fixed offsets, reflected points and copied-distance compass helpers. Geometry shapes refer to stable IDs in `pointIds`; dependent point sources are stored in `parents`, with numeric constraint values in `parameter1`/`parameter2`. Points and geometry persist visibility and lock state alongside color, opacity, size/thickness and `showLabel`.
 
+A point created on a line, segment, ray, vector or circle may additionally store
+`constraintItemId`, preserving the exact owning object and its finite movement domain when
+overlapping objects share the same parent points. Older points without this optional field continue
+to resolve from `parents`.
+
 Polygon and triangle sides are persisted as first-class segment objects. Each generated side stores
 the polygon ID in `ownerId`, while `polygonEdgesInitialized` prevents an intentionally deleted side
 from being recreated on the next load. Deleting a polygon cascades to its owned sides but preserves

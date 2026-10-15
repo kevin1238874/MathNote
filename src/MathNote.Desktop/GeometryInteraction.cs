@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using MathNote.Domain;
@@ -18,6 +19,9 @@ namespace MathNote.Desktop;
 public partial class MainWindow
 {
     private const string DefaultGeometryColor = GeometryConstructionService.DefaultLineColor;
+    private const double RuledPaperFirstLineOffset = 43.2;
+    private const double RuledPaperLineSpacing = 33.6;
+    private const double RuledPaperMarginX = 64;
     private readonly List<Guid> _pendingPoints = new();
     private readonly List<Guid> _pendingItems = new();
     private readonly HashSet<Guid> _selectedPointIds = new();
@@ -99,6 +103,14 @@ public partial class MainWindow
         _selectedItemIds.Clear();
         _selectedTextWidgetId = null;
         _selectedImageWidgetId = null;
+    }
+
+    private void CompleteGeometryConstruction()
+    {
+        _pendingPoints.Clear();
+        _pendingItems.Clear();
+        ClearGeometrySelection();
+        PropertiesPanel.Visibility = Visibility.Collapsed;
     }
 
     private void SelectOnlyPoint(Guid id)
@@ -295,9 +307,12 @@ public partial class MainWindow
             }
             else if (pageStyle == PaperStyle.Ruled)
             {
-                for (double y = top + 54; y < top + pageHeight; y += 42)
+                for (double y = top + RuledPaperFirstLineOffset;
+                     y < top + pageHeight;
+                     y += RuledPaperLineSpacing)
                     AddPaperLine(0, y, PageWidth, y, BrushOf("#D7EAF8"), 1);
-                AddPaperLine(76, top, 76, top + pageHeight, BrushOf("#F3C3C8"), 1.2);
+                AddPaperLine(RuledPaperMarginX, top, RuledPaperMarginX, top + pageHeight,
+                    BrushOf("#F3C3C8"), 1.2);
             }
             else if (pageStyle == PaperStyle.Grid)
             {
@@ -384,7 +399,7 @@ public partial class MainWindow
             }, pos.X - size / 2, pos.Y - size / 2);
             if (point.ShowLabel) AddCanvasChild(new TextBlock
             {
-                Text = point.Label,
+                Text = GeometryNameService.ToDisplayName(point.Label),
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14, Foreground = BrushOf(point.Color, visualOpacity),
                 Background = BrushOf("#FFFFFF", ghosted ? 0.36 : 0.82),
@@ -1085,7 +1100,7 @@ public partial class MainWindow
         double y = points.Average(p => p.Y);
         AddCanvasChild(new TextBlock
         {
-            Text = item.Name,
+            Text = GeometryNameService.ToDisplayName(item.Name),
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = BrushOf(item.IsVisible ? item.Color : "#64748B",
@@ -1267,11 +1282,11 @@ public partial class MainWindow
             _viewModel.Objects.Clear();
             foreach (var point in _document.Points.Where(point => !IsInternalHelper(point)))
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
-                    point.Id, true, point.Label, point.Kind == GeometryPointKind.Free ? "Point" : point.Kind.ToString(),
+                    point.Id, true, GeometryNameService.ToDisplayName(point.Label), point.Kind == GeometryPointKind.Free ? "Point" : point.Kind.ToString(),
                     point.IsVisible, point.IsLocked, Color: point.Color));
             foreach (var item in _document.Geometry.Where(item => item.Kind != GeometryKind.Function))
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
-                    item.Id, false, string.IsNullOrWhiteSpace(item.Name) ? item.Kind.ToString() : item.Name,
+                    item.Id, false, string.IsNullOrWhiteSpace(item.Name) ? item.Kind.ToString() : GeometryNameService.ToDisplayName(item.Name),
                     item.Kind.ToString(), item.IsVisible, item.IsLocked, Color: item.Color));
             foreach (var text in _document.TextWidgets)
                 _viewModel.Objects.Add(new GeometryObjectListEntry(
@@ -1294,7 +1309,7 @@ public partial class MainWindow
                     graph.Id, false, graph.Name, "Graph", graph.IsVisible, graph.IsLocked, "Graph"));
                 foreach (var expression in graph.Expressions)
                     _viewModel.Objects.Add(new GeometryObjectListEntry(
-                        expression.Id, false, $"{expression.Name}: y = {DisplayGraphExpression(expression.Expression)}",
+                        expression.Id, false, $"{GeometryNameService.ToDisplayName(expression.Name)}: y = {DisplayGraphExpression(expression.Expression)}",
                         "Function", expression.IsVisible, false, "GraphExpression", expression.Color));
                 foreach (var analysis in graph.Analysis)
                     _viewModel.Objects.Add(new GeometryObjectListEntry(
@@ -1643,7 +1658,8 @@ public partial class MainWindow
 
         return _tool switch
         {
-            ToolMode.Point => point is not null,
+            ToolMode.Point => point is not null || item?.Kind is GeometryKind.Segment or
+                GeometryKind.Line or GeometryKind.Ray or GeometryKind.Vector or GeometryKind.Circle,
             ToolMode.PointOnObject => item?.Kind is GeometryKind.Segment or GeometryKind.Line or
                 GeometryKind.Ray or GeometryKind.Vector or GeometryKind.Circle,
             ToolMode.AttachDetach => point is not null || item?.Kind is GeometryKind.Segment or
@@ -1748,6 +1764,7 @@ public partial class MainWindow
             point.Kind = GeometryPointKind.PointOnLine;
             point.Color = GeometryConstructionService.ConstrainedPointColor;
             point.Parents = item.PointIds.Take(2).ToList();
+            point.ConstraintItemId = item.Id;
             point.Parameter1 = t;
             var resolved = GeometryEngine.Resolve(_document!, point.Id);
             point.X = resolved.X; point.Y = resolved.Y;
@@ -1758,6 +1775,7 @@ public partial class MainWindow
             point.Kind = GeometryPointKind.PointOnCircle;
             point.Color = GeometryConstructionService.ConstrainedPointColor;
             point.Parents = item.PointIds.Take(2).ToList();
+            point.ConstraintItemId = item.Id;
             point.Parameter1 = System.Math.Atan2(at.Y - positions[0].Y, at.X - positions[0].X);
             var resolved = GeometryEngine.Resolve(_document!, point.Id);
             point.X = resolved.X; point.Y = resolved.Y;
@@ -1766,28 +1784,71 @@ public partial class MainWindow
         return false;
     }
 
-    private bool CreatePointOnObjectAt(Point location)
+    private GeometryItem? ConstraintItemFor(GeometryPoint point)
     {
-        if (_document is null) return false;
-        var hit = HitItem(location);
-        var item = HitLineLike(location) ?? (hit?.Kind == GeometryKind.Circle ? hit : null);
-        if (item is null)
+        if (_document is null) return null;
+        if (point.ConstraintItemId is Guid itemId)
         {
-            _viewModel.StatusText = "Select a line, segment, ray, or circle";
-            return true;
+            var exact = _document.Geometry.FirstOrDefault(item => item.Id == itemId);
+            if (exact is not null) return exact;
         }
-        var point = new GeometryPoint { Label = NextPointLabel(), X = location.X, Y = location.Y };
-        _document.Points.Add(point);
-        if (!ConfigurePointOnObject(point, item, location))
+        return _document.Geometry.LastOrDefault(item =>
+            (IsLineLike(item) || item.Kind == GeometryKind.Circle) &&
+            item.PointIds.Count >= 2 && point.Parents.Count >= 2 &&
+            item.PointIds[0] == point.Parents[0] && item.PointIds[1] == point.Parents[1]);
+    }
+
+    private bool MoveConstrainedPoint(GeometryPoint point, Point location)
+    {
+        GeometryItem? item = ConstraintItemFor(point);
+        return item is not null && ConfigurePointOnObject(point, item, location);
+    }
+
+    private void CreateSmartPointAt(Point location)
+    {
+        if (_document is null) return;
+        var existing = HitPoint(location);
+        if (existing is not null)
         {
-            _document.Points.Remove(point);
-            return true;
+            SelectOnlyPoint(existing.Id);
+            RenderNotebook();
+            return;
         }
-        _selectedPointId = point.Id;
-        _selectedItemId = null;
+
+        // Point also acts as the intersection tool when the pointer is close to
+        // a crossing. This check must run before the single-object hit test.
+        if (TryCreateNearestIntersectionAt(location, 18)) return;
+
+        GeometryItem? hit = HitLineLike(location);
+        if (hit is null)
+        {
+            GeometryItem? candidate = HitItem(location);
+            if (candidate?.Kind == GeometryKind.Circle) hit = candidate;
+        }
+
+        if (hit is null)
+        {
+            var freePoint = new GeometryConstructionService(_document).AddFreePoint(location.X, location.Y);
+            _viewModel.StatusText = $"Created free point {GeometryNameService.ToDisplayName(freePoint.Label)}";
+        }
+        else
+        {
+            var constrained = new GeometryPoint
+            {
+                Label = NextPointLabel(), X = location.X, Y = location.Y
+            };
+            _document.Points.Add(constrained);
+            if (!ConfigurePointOnObject(constrained, hit, location))
+            {
+                _document.Points.Remove(constrained);
+                return;
+            }
+            _viewModel.StatusText =
+                $"Created constrained point {GeometryNameService.ToDisplayName(constrained.Label)} on {GeometryNameService.ToDisplayName(hit.Name)}";
+        }
+        CompleteGeometryConstruction();
         RecordChange();
         RenderNotebook();
-        return true;
     }
 
     private bool AttachOrDetachAt(Point location)
@@ -1807,12 +1868,13 @@ public partial class MainWindow
                 point.Kind = GeometryPointKind.Free;
                 point.Color = GeometryConstructionService.FreePointColor;
                 point.Parents.Clear();
+                point.ConstraintItemId = null;
                 point.Parameter1 = point.Parameter2 = 0;
                 point.X = resolved.X; point.Y = resolved.Y;
                 _selectedPointId = point.Id;
                 RecordChange();
                 RenderNotebook();
-                _viewModel.StatusText = $"Point {point.Label} detached";
+                _viewModel.StatusText = $"Point {GeometryNameService.ToDisplayName(point.Label)} detached";
                 return true;
             }
             if (point.Kind != GeometryPointKind.Free)
@@ -1837,7 +1899,7 @@ public partial class MainWindow
         _pendingPoints.Clear();
         RecordChange();
         RenderNotebook();
-        _viewModel.StatusText = $"Point {selected.Label} attached";
+        _viewModel.StatusText = $"Point {GeometryNameService.ToDisplayName(selected.Label)} attached";
         return true;
     }
 
@@ -1865,7 +1927,7 @@ public partial class MainWindow
                 circle ? GeometryKind.Circle : GeometryKind.Segment)
         };
         _document.Geometry.Add(item);
-        _selectedItemId = item.Id; _selectedPointId = null;
+        CompleteGeometryConstruction();
         RecordChange();
         RenderNotebook();
         return true;
@@ -1915,12 +1977,9 @@ public partial class MainWindow
         Guid center = SnapOrCreatePoint(location);
         try
         {
-            var (_, circle) = new GeometryConstructionService(_document).AddCompassCircle(
+            _ = new GeometryConstructionService(_document).AddCompassCircle(
                 center, _pendingPoints[0], _pendingPoints[1]);
-            _selectedItemId = circle.Id;
-            _selectedPointId = null;
-            _pendingPoints.Clear();
-            _pendingItems.Clear();
+            CompleteGeometryConstruction();
             RecordChange();
             RenderNotebook();
             _viewModel.StatusText = "Compass circle created";
@@ -1967,7 +2026,7 @@ public partial class MainWindow
             Color = DefaultGeometryColor, FillColor = DefaultGeometryColor
         };
         _document.Geometry.Add(measurement);
-        _selectedItemId = measurement.Id; _selectedPointId = null;
+        CompleteGeometryConstruction();
         RecordChange();
         RenderNotebook();
         return true;
@@ -1988,14 +2047,18 @@ public partial class MainWindow
             point.ShowTrace = !point.ShowTrace;
             if (!point.ShowTrace) point.Trace.Clear();
             _selectedPointId = point.Id; _selectedItemId = null;
-            _viewModel.StatusText = point.ShowTrace ? $"Trace enabled for {point.Label}" : $"Trace cleared for {point.Label}";
+            _viewModel.StatusText = point.ShowTrace
+                ? $"Trace enabled for {GeometryNameService.ToDisplayName(point.Label)}"
+                : $"Trace cleared for {GeometryNameService.ToDisplayName(point.Label)}";
         }
         else
         {
             item!.ShowTrace = !item.ShowTrace;
             if (!item.ShowTrace) item.Trace.Clear();
             _selectedItemId = item.Id; _selectedPointId = null;
-            _viewModel.StatusText = item.ShowTrace ? $"Trace enabled for {item.Name}" : $"Trace cleared for {item.Name}";
+            _viewModel.StatusText = item.ShowTrace
+                ? $"Trace enabled for {GeometryNameService.ToDisplayName(item.Name)}"
+                : $"Trace cleared for {GeometryNameService.ToDisplayName(item.Name)}";
         }
         RecordChange();
         RenderNotebook();
@@ -2036,8 +2099,7 @@ public partial class MainWindow
             FillColor = DefaultGeometryColor
         };
         _document.Geometry.Add(result);
-        _pendingPoints.Clear();
-        _selectedItemId = result.Id; _selectedPointId = null;
+        CompleteGeometryConstruction();
         RecordChange(); RenderNotebook();
         return true;
     }
@@ -2075,7 +2137,6 @@ public partial class MainWindow
                 double circleRadius = (radius - center).Length;
                 if (distance + 0.0001 < circleRadius)
                     throw new InvalidDataException("A point inside the circle has no real tangent.");
-                GeometryItem? last = null;
                 if (System.Math.Abs(distance - circleRadius) < 0.001)
                 {
                     // When the selected point is already on the circle, the tangent
@@ -2090,13 +2151,13 @@ public partial class MainWindow
                         Color = GeometryConstructionService.DependentPointColor
                     };
                     _document.Points.Add(helper);
-                    last = new GeometryItem
+                    var tangentLine = new GeometryItem
                     {
                         Kind = GeometryKind.Line, PointIds = [sourceId, helper.Id],
                         Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
                         FillColor = DefaultGeometryColor
                     };
-                    _document.Geometry.Add(last);
+                    _document.Geometry.Add(tangentLine);
                 }
                 else
                 {
@@ -2106,19 +2167,19 @@ public partial class MainWindow
                         {
                             Label = NextPointLabel(), Kind = GeometryPointKind.TangentPoint,
                             Parents = [sourceId, centerId, radiusId], Parameter1 = branch,
+                            IsVisible = false, ShowLabel = false,
                             Color = GeometryConstructionService.DependentPointColor
                         };
                         _document.Points.Add(tangent);
-                        last = new GeometryItem
+                        var tangentLine = new GeometryItem
                         {
                             Kind = GeometryKind.Line, PointIds = [sourceId, tangent.Id],
                             Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
                             FillColor = DefaultGeometryColor
                         };
-                        _document.Geometry.Add(last);
+                        _document.Geometry.Add(tangentLine);
                     }
                 }
-                _selectedItemId = last?.Id;
             }
             else
             {
@@ -2130,7 +2191,7 @@ public partial class MainWindow
                         Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
                         FillColor = DefaultGeometryColor
                     };
-                    _document.Geometry.Add(diameter); _selectedItemId = diameter.Id;
+                    _document.Geometry.Add(diameter);
                 }
                 else
                 {
@@ -2154,14 +2215,14 @@ public partial class MainWindow
                         Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
                         FillColor = DefaultGeometryColor
                     };
-                    _document.Geometry.Add(polar); _selectedItemId = polar.Id;
+                    _document.Geometry.Add(polar);
                 }
             }
-            _selectedPointId = null;
             RecordChange();
         }
         catch (InvalidDataException ex) { _viewModel.StatusText = ex.Message; }
-        _pendingPoints.Clear(); _pendingItems.Clear(); RenderNotebook();
+        CompleteGeometryConstruction();
+        RenderNotebook();
         return true;
     }
 
@@ -2189,7 +2250,7 @@ public partial class MainWindow
             Color = DefaultGeometryColor, FillColor = DefaultGeometryColor
         };
         _document.Geometry.Add(line);
-        _pendingPoints.Clear(); _selectedItemId = line.Id; _selectedPointId = null;
+        CompleteGeometryConstruction();
         RecordChange(); RenderNotebook();
         return true;
     }
@@ -2251,8 +2312,7 @@ public partial class MainWindow
             FillColor = DefaultGeometryColor
         };
         _document.Geometry.Add(item);
-        _pendingPoints.Clear();
-        _selectedItemId = item.Id; _selectedPointId = null;
+        CompleteGeometryConstruction();
         RecordChange();
         RenderNotebook();
         return true;
@@ -2411,6 +2471,7 @@ public partial class MainWindow
         {
             _transformSourcePointId = null;
             _transformSourceItemId = null;
+            CompleteGeometryConstruction();
             RenderNotebook();
         }
         return true;
@@ -2419,6 +2480,12 @@ public partial class MainWindow
     private void ConstructAt(Point position)
     {
         if (_document is null || !IsInsidePage(position)) return;
+
+        if (_tool == ToolMode.Point)
+        {
+            CreateSmartPointAt(position);
+            return;
+        }
 
         if (_tool is ToolMode.Polygon or ToolMode.RigidPolygon)
         {
@@ -2447,9 +2514,7 @@ public partial class MainWindow
                 }
                 var polygon = new GeometryConstructionService(_document).AddPolygon(vertices);
                 if (_tool == ToolMode.RigidPolygon) polygon.Expression = "Rigid";
-                _selectedItemId = polygon.Id;
-                _selectedPointId = null;
-                _pendingPoints.Clear();
+                CompleteGeometryConstruction();
                 RecordChange();
                 RenderNotebook();
                 _viewModel.StatusText = $"Created {polygon.Name}";
@@ -2483,12 +2548,6 @@ public partial class MainWindow
         }
 
         Guid vertex = SnapOrCreatePoint(position);
-        if (_tool == ToolMode.Point)
-        {
-            _selectedPointId = vertex;
-            RenderNotebook();
-            return;
-        }
         if (_pendingPoints.Contains(vertex))
         {
             _viewModel.StatusText = "Select a different point (Esc cancels)";
@@ -2687,7 +2746,7 @@ public partial class MainWindow
             _selectedItemId = item.Id;
             _selectedPointId = null;
         }
-        _pendingPoints.Clear();
+        CompleteGeometryConstruction();
         RecordChange();
         RenderNotebook();
     }
@@ -2728,11 +2787,10 @@ public partial class MainWindow
 
         int previousCount = _document.Points.Count;
         var construction = new GeometryConstructionService(_document);
-        var point = kind == GeometryPointKind.Centroid
+        _ = kind == GeometryPointKind.Centroid
             ? construction.AddCentroid(parents)
             : construction.AddMidpoint(parents[0], parents[1]);
-        _selectedPointId = point.Id;
-        _selectedItemId = null;
+        CompleteGeometryConstruction();
         if (_document.Points.Count != previousCount) RecordChange();
         RenderNotebook();
         _viewModel.StatusText = kind == GeometryPointKind.Centroid
@@ -2777,11 +2835,9 @@ public partial class MainWindow
         if (nearestEdge.First != Guid.Empty && nearestEdge.Second != Guid.Empty)
         {
             int previousCount = _document.Points.Count;
-            var midpoint = new GeometryConstructionService(_document)
+            _ = new GeometryConstructionService(_document)
                 .AddMidpoint(nearestEdge.First, nearestEdge.Second);
-            _pendingPoints.Clear();
-            _selectedPointId = midpoint.Id;
-            _selectedItemId = null;
+            CompleteGeometryConstruction();
             if (_document.Points.Count != previousCount) RecordChange();
             RenderNotebook();
             _viewModel.StatusText = "Segment midpoint created";
@@ -2851,6 +2907,32 @@ public partial class MainWindow
             .Select(candidate => (new Point(candidate.X, candidate.Y), candidate.Branch))
             .ToList();
 
+    private bool TryCreateNearestIntersectionAt(Point location, double hitRadius)
+    {
+        if (_document is null) return false;
+        var supported = _document.Geometry.Where(item => item.IsVisible)
+            .Where(IsIntersectionObject).ToList();
+        (GeometryItem First, GeometryItem Second, Point Position, int Branch)? nearest = null;
+        double nearestDistance = hitRadius;
+        for (int firstIndex = 0; firstIndex < supported.Count; firstIndex++)
+        for (int secondIndex = firstIndex + 1; secondIndex < supported.Count; secondIndex++)
+        {
+            foreach (var candidate in ComputeIntersections(
+                         supported[firstIndex], supported[secondIndex]))
+            {
+                double distance = (candidate.Position - location).Length;
+                if (distance >= nearestDistance) continue;
+                nearestDistance = distance;
+                nearest = (supported[firstIndex], supported[secondIndex],
+                    candidate.Position, candidate.Branch);
+            }
+        }
+        if (nearest is not { } inferred) return false;
+        CreateIntersectionPoint(inferred.First, inferred.Second,
+            inferred.Position, inferred.Branch);
+        return true;
+    }
+
     private void CreateIntersectionPoint(GeometryItem first, GeometryItem second,
         Point position, int branch, bool recordAndRender = true)
     {
@@ -2879,9 +2961,7 @@ public partial class MainWindow
             System.Math.Abs(p.Parameter1 - branch) < 0.001);
         if (existing is not null)
         {
-            _selectedPointId = existing.Id;
-            _selectedItemId = null;
-            _pendingItems.Clear();
+            CompleteGeometryConstruction();
             if (recordAndRender) RenderNotebook();
             _viewModel.StatusText = "Intersection already exists";
             return;
@@ -2893,9 +2973,7 @@ public partial class MainWindow
             Color = GeometryConstructionService.DependentPointColor
         };
         _document.Points.Add(intersection);
-        _selectedPointId = intersection.Id;
-        _selectedItemId = null;
-        _pendingItems.Clear();
+        CompleteGeometryConstruction();
         if (recordAndRender)
         {
             RecordChange();
@@ -2911,27 +2989,7 @@ public partial class MainWindow
         {
             // GeoGebra-like shortcut: clicking close to a visible crossing is
             // enough; the two source objects are inferred automatically.
-            var supported = _document.Geometry.Where(item => item.IsVisible)
-                .Where(IsIntersectionObject).ToList();
-            (GeometryItem First, GeometryItem Second, Point Position, int Branch)? nearest = null;
-            double nearestDistance = 24;
-            for (int i = 0; i < supported.Count; i++)
-            for (int j = i + 1; j < supported.Count; j++)
-            {
-                foreach (var candidate in ComputeIntersections(supported[i], supported[j]))
-                {
-                    double distance = (candidate.Position - location).Length;
-                    if (distance >= nearestDistance) continue;
-                    nearestDistance = distance;
-                    nearest = (supported[i], supported[j], candidate.Position, candidate.Branch);
-                }
-            }
-            if (nearest is { } inferred)
-            {
-                CreateIntersectionPoint(inferred.First, inferred.Second,
-                    inferred.Position, inferred.Branch);
-                return true;
-            }
+            if (TryCreateNearestIntersectionAt(location, 24)) return true;
 
             var source = HitIntersectionObject(location);
             if (source is null)
@@ -2957,15 +3015,14 @@ public partial class MainWindow
             var intersections = ComputeIntersections(first, second);
             if (intersections.Count == 0)
             {
-                _pendingItems.Clear();
-                _selectedItemId = null;
+                CompleteGeometryConstruction();
                 _viewModel.StatusText = "These objects do not have a visible intersection";
                 RenderNotebook();
                 return true;
             }
             foreach (var candidate in intersections)
                 CreateIntersectionPoint(first, second, candidate.Position, candidate.Branch, false);
-            _pendingItems.Clear();
+            CompleteGeometryConstruction();
             RecordChange();
             RenderNotebook();
             _viewModel.StatusText = intersections.Count == 1
@@ -3030,10 +3087,7 @@ public partial class MainWindow
             ? LineRelationKind.Parallel : LineRelationKind.Perpendicular;
         var (_, result) = new GeometryConstructionService(_document).AddRelatedLine(
             relation, through, basis.PointIds[0], basis.PointIds[1]);
-        _selectedItemId = result.Id;
-        _selectedPointId = null;
-        _pendingItems.Clear();
-        _pendingPoints.Clear();
+        CompleteGeometryConstruction();
         RecordChange();
         RenderNotebook();
         return true;
@@ -3361,7 +3415,7 @@ public partial class MainWindow
         }
         if (_tool == ToolMode.PointOnObject)
         {
-            CreatePointOnObjectAt(location);
+            CreateSmartPointAt(location);
             e.Handled = true;
             return;
         }
@@ -3496,7 +3550,9 @@ public partial class MainWindow
                     _selectedItemId = null;
                 }
                 _selectionClickPending = true;
-                _viewModel.StatusText = $"Point {point.Label} selected";
+                if (!point.IsLocked && point.Kind is GeometryPointKind.PointOnLine or GeometryPointKind.PointOnCircle)
+                    _dragPointId = point.Id;
+                _viewModel.StatusText = $"Point {GeometryNameService.ToDisplayName(point.Label)} selected";
             }
             else if (figure is not null)
             {
@@ -3520,7 +3576,7 @@ public partial class MainWindow
                 PropertiesPanel.Visibility = Visibility.Collapsed;
                 Board.Cursor = Cursors.Arrow;
             }
-            else if (_dragItemId is null)
+            else if (_dragItemId is null && _dragPointId is null)
             {
                 _dragSelection = PrepareSelectionDrag();
             }
@@ -3622,8 +3678,13 @@ public partial class MainWindow
             var point = _document.Points.FirstOrDefault(p => p.Id == vertexId);
             if (point is not null)
             {
-                point.X = System.Math.Clamp(_dragX + delta.X, 0, PageWidth);
-                point.Y = ClampToPaper(_dragY + delta.Y);
+                if (point.Kind is GeometryPointKind.PointOnLine or GeometryPointKind.PointOnCircle)
+                    MoveConstrainedPoint(point, location);
+                else
+                {
+                    point.X = System.Math.Clamp(_dragX + delta.X, 0, PageWidth);
+                    point.Y = ClampToPaper(_dragY + delta.Y);
+                }
             }
         }
         else if (_dragItemId is Guid figureId)
@@ -4230,10 +4291,10 @@ public partial class MainWindow
         if (_document is null) return;
         var entries = new List<string>();
         entries.AddRange(_document.Points.Where(point => !IsInternalHelper(point)).Select((point, index) =>
-            $"{index + 1}. {point.Label} — {point.Kind}"));
+            $"{index + 1}. {GeometryNameService.ToDisplayName(point.Label)} — {point.Kind}"));
         int offset = entries.Count;
         entries.AddRange(_document.Geometry.Select((item, index) =>
-            $"{offset + index + 1}. {item.Name} — {item.Kind}"));
+            $"{offset + index + 1}. {GeometryNameService.ToDisplayName(item.Name)} — {item.Kind}"));
         var list = new ListBox
         {
             ItemsSource = entries, Margin = new Thickness(14), FontSize = 13,
@@ -4263,7 +4324,8 @@ public partial class MainWindow
         var items = SelectedItemIds()
             .Select(id => _document.Geometry.FirstOrDefault(candidate => candidate.Id == id))
             .Where(candidate => candidate is not null).Cast<GeometryItem>().ToList();
-        string name = count > 1 ? $"{count} objects" : point?.Label ?? item!.Name;
+        string name = count > 1 ? $"{count} objects" :
+            GeometryNameService.ToDisplayName(point?.Label ?? item!.Name);
         bool showLabel = points.All(candidate => candidate.ShowLabel) && items.All(candidate => candidate.ShowLabel);
         bool visible = points.All(candidate => candidate.IsVisible) && items.All(candidate => candidate.IsVisible);
         bool locked = points.Any(candidate => candidate.IsLocked) || items.Any(candidate => candidate.IsLocked);
@@ -4287,7 +4349,7 @@ public partial class MainWindow
                 foreach (var alternative in alternatives)
                 {
                     GeometryItem target = alternative;
-                    selectAnother.Items.Add(MenuAction($"{target.Kind}: {target.Name}", () =>
+                    selectAnother.Items.Add(MenuAction($"{target.Kind}: {GeometryNameService.ToDisplayName(target.Name)}", () =>
                     {
                         SelectOnlyItem(target.Id);
                         RenderNotebook();
@@ -4553,25 +4615,13 @@ public partial class MainWindow
         {
             var point = _document.Points.FirstOrDefault(p => p.Id == selectedPointId);
             if (point is null) return;
-            if (_document.Points.Any(p => p.Id != selectedPointId &&
-                string.Equals(p.Label, name, StringComparison.OrdinalIgnoreCase)))
-            {
-                MessageBox.Show(this, "Point names must be unique.", "Rename point");
-                return;
-            }
-            point.Label = name;
+            ClaimPointName(point, name);
         }
         else if (_selectedItemId is Guid selectedItemId)
         {
             var item = _document.Geometry.FirstOrDefault(g => g.Id == selectedItemId);
             if (item is null) return;
-            if (_document.Geometry.Any(g => g.Id != selectedItemId &&
-                string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
-            {
-                MessageBox.Show(this, "Object names must be unique.", "Rename object");
-                return;
-            }
-            item.Name = name;
+            ClaimItemName(item, name);
         }
         else return;
         RecordChange();
@@ -4579,27 +4629,156 @@ public partial class MainWindow
         RefreshPropertiesPanelIfOpen();
     }
 
+    private void ClaimPointName(GeometryPoint target, string requestedName)
+    {
+        if (_document is null) return;
+        string name = GeometryNameService.Normalize(requestedName);
+        GeometryPoint? collision = _document.Points.FirstOrDefault(point =>
+            point.Id != target.Id && string.Equals(point.Label, name, StringComparison.OrdinalIgnoreCase));
+        if (collision is not null)
+        {
+            IEnumerable<string> occupied = _document.Points
+                .Where(point => point.Id != target.Id && point.Id != collision.Id)
+                .Select(point => point.Label)
+                .Concat(_document.Geometry.Select(item => item.Name))
+                .Append(name);
+            collision.Label = GeometryNameService.NextAvailableIndexedName(collision.Label, occupied);
+        }
+        else
+        {
+            GeometryItem? itemCollision = _document.Geometry.FirstOrDefault(item =>
+                string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (itemCollision is not null)
+            {
+                IEnumerable<string> occupied = _document.Points
+                    .Where(point => point.Id != target.Id)
+                    .Select(point => point.Label)
+                    .Concat(_document.Geometry
+                        .Where(item => item.Id != itemCollision.Id)
+                        .Select(item => item.Name))
+                    .Append(name);
+                itemCollision.Name = GeometryNameService.NextAvailableIndexedName(itemCollision.Name, occupied);
+            }
+        }
+        target.Label = name;
+    }
+
+    private void ClaimItemName(GeometryItem target, string requestedName)
+    {
+        if (_document is null) return;
+        string name = GeometryNameService.Normalize(requestedName);
+        GeometryItem? collision = _document.Geometry.FirstOrDefault(item =>
+            item.Id != target.Id && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (collision is not null)
+        {
+            IEnumerable<string> occupied = _document.Geometry
+                .Where(item => item.Id != target.Id && item.Id != collision.Id)
+                .Select(item => item.Name)
+                .Concat(_document.Points.Select(point => point.Label))
+                .Append(name);
+            collision.Name = GeometryNameService.NextAvailableIndexedName(collision.Name, occupied);
+        }
+        else
+        {
+            GeometryPoint? pointCollision = _document.Points.FirstOrDefault(point =>
+                string.Equals(point.Label, name, StringComparison.OrdinalIgnoreCase));
+            if (pointCollision is not null)
+            {
+                IEnumerable<string> occupied = _document.Geometry
+                    .Where(item => item.Id != target.Id)
+                    .Select(item => item.Name)
+                    .Concat(_document.Points
+                        .Where(point => point.Id != pointCollision.Id)
+                        .Select(point => point.Label))
+                    .Append(name);
+                pointCollision.Label = GeometryNameService.NextAvailableIndexedName(pointCollision.Label, occupied);
+            }
+        }
+        target.Name = name;
+    }
+
     private string? PromptForName(string current)
     {
-        var input = new TextBox { Text = current, Margin = new Thickness(0, 0, 0, 12) };
-        var ok = new Button { Content = "Apply", Width = 82, Height = 32, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", Width = 82, Height = 32, IsCancel = true };
+        var input = new TextBox
+        {
+            Text = current, Height = 40, FontSize = 15,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        var preview = new TextBlock
+        {
+            Text = $"Displayed as  {GeometryNameService.ToDisplayName(current)}",
+            Foreground = BrushOf("#64748B"), FontSize = 12,
+            Margin = new Thickness(2, 7, 0, 0)
+        };
+        var error = new TextBlock
+        {
+            Foreground = BrushOf("#B42318"), FontSize = 12,
+            Margin = new Thickness(2, 5, 0, 0)
+        };
+        var ok = new Button
+        {
+            Content = "Rename", IsDefault = true,
+            Style = (Style)FindResource("DialogPrimaryButtonStyle")
+        };
+        var cancel = new Button
+        {
+            Content = "Cancel", IsCancel = true,
+            Style = (Style)FindResource("DialogSecondaryButtonStyle")
+        };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel); buttons.Children.Add(ok);
-        var panel = new StackPanel { Margin = new Thickness(18) };
-        panel.Children.Add(new TextBlock { Text = "Object name", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 7) });
-        panel.Children.Add(input); panel.Children.Add(buttons);
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Rename object", FontSize = 21, FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#0F172A")
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Use an underscore for a subscript, for example A_1. If the name is already used, the previous object moves to the next free index.",
+            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 12)
+        });
+        panel.Children.Add(new TextBlock { Text = "Name", FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(input); panel.Children.Add(preview); panel.Children.Add(error);
+        panel.Children.Add(new Border { Height = 1, Background = BrushOf("#E2E8F0"), Margin = new Thickness(0, 16, 0, 14) });
+        panel.Children.Add(buttons);
         var dialog = new Window
         {
-            Owner = this, Title = "Rename", Content = panel,
-            Width = 330, Height = 155, ResizeMode = ResizeMode.NoResize,
+            Owner = this, Title = "Rename object",
+            Width = 470, Height = 300, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false
+            ShowInTaskbar = false, WindowStyle = WindowStyle.None,
+            AllowsTransparency = true, Background = Brushes.Transparent,
+            Content = new Border
+            {
+                Background = Brushes.White, BorderBrush = BrushOf("#DCE3EC"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
+                Child = panel, Effect = new DropShadowEffect
+                {
+                    Color = Color.FromRgb(15, 23, 42), BlurRadius = 26,
+                    ShadowDepth = 7, Opacity = 0.2
+                }
+            }
         };
-        ok.Click += (_, _) => dialog.DialogResult = true;
-        input.SelectAll();
+        input.TextChanged += (_, _) =>
+        {
+            preview.Text = $"Displayed as  {GeometryNameService.ToDisplayName(input.Text)}";
+            error.Text = "";
+        };
+        ok.Click += (_, _) =>
+        {
+            string candidate = GeometryNameService.Normalize(input.Text);
+            if (candidate.Length is 0 or > 32)
+            {
+                error.Text = "Enter a name from 1 to 32 characters.";
+                return;
+            }
+            dialog.DialogResult = true;
+        };
+        dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
         bool accepted = dialog.ShowDialog() == true;
-        string value = input.Text.Trim();
+        string value = GeometryNameService.Normalize(input.Text);
         return accepted && value.Length is > 0 and <= 32 ? value : null;
     }
 
@@ -4608,25 +4787,44 @@ public partial class MainWindow
         var input = new TextBox
         {
             Text = initial.ToString("0.##", CultureInfo.CurrentCulture),
-            Margin = new Thickness(0, 0, 0, 12)
+            Height = 40, FontSize = 15, Margin = new Thickness(0, 8, 0, 0)
         };
-        var error = new TextBlock { Foreground = Brushes.Firebrick, Margin = new Thickness(0, 0, 0, 8) };
-        var ok = new Button { Content = "Create", Width = 82, Height = 32, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", Width = 82, Height = 32, IsCancel = true };
+        var error = new TextBlock { Foreground = BrushOf("#B42318"), FontSize = 12, Margin = new Thickness(2, 6, 0, 0) };
+        var ok = new Button { Content = "Create", IsDefault = true, Style = (Style)FindResource("DialogPrimaryButtonStyle") };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Style = (Style)FindResource("DialogSecondaryButtonStyle") };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel); buttons.Children.Add(ok);
-        var panel = new StackPanel { Margin = new Thickness(18) };
+        var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(new TextBlock
         {
-            Text = $"{title} ({minimum:0.##}–{maximum:0.##})",
-            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 7)
+            Text = title, FontSize = 21, FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#0F172A")
         });
-        panel.Children.Add(input); panel.Children.Add(error); panel.Children.Add(buttons);
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Enter a value from {minimum:0.##} to {maximum:0.##}.",
+            Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 4, 0, 12)
+        });
+        panel.Children.Add(new TextBlock { Text = "Value", FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(input); panel.Children.Add(error);
+        panel.Children.Add(new Border { Height = 1, Background = BrushOf("#E2E8F0"), Margin = new Thickness(0, 16, 0, 14) });
+        panel.Children.Add(buttons);
         var dialog = new Window
         {
-            Owner = this, Title = title, Content = panel,
-            Width = 350, Height = 185, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
+            Owner = this, Title = title,
+            Width = 440, Height = 270, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+            Content = new Border
+            {
+                Background = Brushes.White, BorderBrush = BrushOf("#DCE3EC"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
+                Child = panel, Effect = new DropShadowEffect
+                {
+                    Color = Color.FromRgb(15, 23, 42), BlurRadius = 26,
+                    ShadowDepth = 7, Opacity = 0.2
+                }
+            }
         };
         double result = 0;
         ok.Click += (_, _) =>
@@ -4640,7 +4838,8 @@ public partial class MainWindow
             }
             dialog.DialogResult = true;
         };
-        input.SelectAll();
+        input.TextChanged += (_, _) => error.Text = "";
+        dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
         return dialog.ShowDialog() == true ? result : null;
     }
 
@@ -4747,7 +4946,9 @@ public partial class MainWindow
         _updatingProperties = true;
         try
         {
-            PropertyTitle.Text = point is not null ? $"Point {point.Label}" : item!.Kind.ToString();
+            PropertyTitle.Text = point is not null
+                ? $"Point {GeometryNameService.ToDisplayName(point.Label)}"
+                : item!.Kind.ToString();
             PropertyNameBox.Text = point?.Label ?? item!.Name;
             PropertyShowLabel.IsChecked = point?.ShowLabel ?? item!.ShowLabel;
             PropertyShowObject.IsChecked = point?.IsVisible ?? item!.IsVisible;
@@ -4781,7 +4982,8 @@ public partial class MainWindow
     {
         if (_document is null) return "";
         return string.Join(", ", ids.Select(id =>
-            _document.Points.FirstOrDefault(p => p.Id == id)?.Label ?? "?"));
+            GeometryNameService.ToDisplayName(
+                _document.Points.FirstOrDefault(p => p.Id == id)?.Label ?? "?")));
     }
 
     private void CloseProperties_Click(object sender, RoutedEventArgs e) =>
@@ -4818,34 +5020,20 @@ public partial class MainWindow
     private void ApplyPropertyName()
     {
         if (_updatingProperties || _document is null) return;
-        string name = PropertyNameBox.Text.Trim();
+        string name = GeometryNameService.Normalize(PropertyNameBox.Text);
         if (name.Length is 0 or > 32) { RefreshPropertiesPanel(); return; }
 
         if (_selectedPointId is Guid pointId)
         {
             var point = _document.Points.FirstOrDefault(p => p.Id == pointId);
-            if (point is null || point.Label == name) return;
-            if (_document.Points.Any(p => p.Id != pointId &&
-                string.Equals(p.Label, name, StringComparison.OrdinalIgnoreCase)))
-            {
-                MessageBox.Show(this, "Point names must be unique.", "Rename point");
-                RefreshPropertiesPanel();
-                return;
-            }
-            point.Label = name;
+            if (point is null || string.Equals(point.Label, GeometryNameService.Normalize(name), StringComparison.Ordinal)) return;
+            ClaimPointName(point, name);
         }
         else if (_selectedItemId is Guid itemId)
         {
             var item = _document.Geometry.FirstOrDefault(g => g.Id == itemId);
-            if (item is null || item.Name == name) return;
-            if (_document.Geometry.Any(g => g.Id != itemId &&
-                string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
-            {
-                MessageBox.Show(this, "Object names must be unique.", "Rename object");
-                RefreshPropertiesPanel();
-                return;
-            }
-            item.Name = name;
+            if (item is null || string.Equals(item.Name, GeometryNameService.Normalize(name), StringComparison.Ordinal)) return;
+            ClaimItemName(item, name);
         }
         else return;
         RecordChange();

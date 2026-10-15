@@ -1118,6 +1118,25 @@ if (GeometryEngine.NextLabel(labels) != "A_1")
 labels.Points.Add(new GeometryPoint { Label = "A_1" });
 if (GeometryEngine.NextLabel(labels) != "B_1")
     throw new Exception("Suffixed point labels were not incremented correctly.");
+if (GeometryNameService.NextAvailableIndexedName("B", ["B"]) != "B_1" ||
+    GeometryNameService.NextAvailableIndexedName("A", ["A", "A_1"]) != "A_2" ||
+    GeometryNameService.NextAvailableIndexedName("A_1", ["A", "A_1", "A_2"]) != "A_3")
+    throw new Exception("Rename collision displacement did not select the next family index.");
+if (GeometryNameService.Normalize("A₁") != "A_1" ||
+    GeometryNameService.Normalize("A_{12}") != "A_12" ||
+    GeometryNameService.ToDisplayName("M_10") != "M₁₀")
+    throw new Exception("LaTeX-style geometry subscripts were not normalized and displayed correctly.");
+
+var constrainedCopySource = new GeometryPoint
+{
+    Kind = GeometryPointKind.PointOnLine,
+    ConstraintItemId = Guid.NewGuid(),
+    Parents = [Guid.NewGuid(), Guid.NewGuid()],
+    Parameter1 = 0.4
+};
+var constrainedCopy = constrainedCopySource.Copy();
+if (constrainedCopy.ConstraintItemId != constrainedCopySource.ConstraintItemId)
+    throw new Exception("A constrained point lost its owning object during copy/history capture.");
 
 var cycleDocument = new NoteDocument();
 var cycleA = new GeometryPoint { Kind = GeometryPointKind.FixedOffset };

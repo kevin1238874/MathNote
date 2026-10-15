@@ -4,6 +4,7 @@ using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Input.StylusPlugIns;
 using System.Windows.Interop;
+using System.Runtime.InteropServices;
 using MathNote.Ink;
 
 namespace MathNote.Desktop;
@@ -206,8 +207,9 @@ public sealed class PressureAwareInkCanvas : InkCanvas
 
             if (message == NativeWindowsPen.WmPointerDown)
             {
-                Point location = ToCanvasPoint(samples[^1]);
-                if (!ContainsPoint(location)) return IntPtr.Zero;
+                NativePenSample downSample = samples[^1];
+                Point location = ToCanvasPoint(downSample);
+                if (!IsCanvasInputSurface(downSample, location)) return IntPtr.Zero;
                 bool erase = pointerEraser;
                 if (ActiveEditingMode != InkCanvasEditingMode.Ink && !erase) return IntPtr.Zero;
                 _nativePointerId = pointerId;
@@ -287,8 +289,6 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             return;
         }
 
-        LastDirectPenInputAt = Environment.TickCount64;
-        _lastWintabContactAt = LastDirectPenInputAt;
         var nativeSample = new NativePenSample(
             sample.ScreenX,
             sample.ScreenY,
@@ -298,11 +298,13 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             true,
             sample.IsEraser);
         Point location = ToCanvasPoint(nativeSample);
-        if (!ContainsPoint(location))
+        if (!IsCanvasInputSurface(nativeSample, location))
         {
             if (_wintabDrawing || _wintabErasing) FinishWintabStroke();
             return;
         }
+        LastDirectPenInputAt = Environment.TickCount64;
+        _lastWintabContactAt = LastDirectPenInputAt;
 
         // Wintab cursor flags can flicker in exactly the same way as
         // WM_POINTER flags. Latch erasing for the lifetime of the contact.
@@ -681,6 +683,52 @@ public sealed class PressureAwareInkCanvas : InkCanvas
     private bool ContainsPoint(Point point) =>
         IsVisible && IsEnabled && point.X >= 0 && point.Y >= 0 &&
         point.X <= ActualWidth && point.Y <= ActualHeight;
+
+    private bool IsCanvasInputSurface(NativePenSample sample, Point canvasPoint)
+    {
+        if (!ContainsPoint(canvasPoint)) return false;
+
+        // Some Wintab system contexts report a Y coordinate offset by the
+        // window chrome. That made controls directly above the sheet look as if
+        // they were inside the canvas, while controls beside the sheet worked.
+        // When the Windows cursor closely tracks this packet, use WPF's actual
+        // topmost hit target as a veto. This preserves native pressure on Board
+        // and yields every toolbar/overlay button back to normal stylus routing.
+        if (!GetCursorPos(out ScreenPoint cursor) ||
+            System.Math.Abs((long)cursor.X - sample.ScreenX) > 160 ||
+            System.Math.Abs((long)cursor.Y - sample.ScreenY) > 280)
+            return true;
+
+        Window? window = Window.GetWindow(this);
+        if (window is null) return true;
+        Point cursorInWindow = window.PointFromScreen(new Point(cursor.X, cursor.Y));
+        if (window.InputHitTest(cursorInWindow) is not DependencyObject hit) return true;
+        return IsSelfOrDescendant(hit);
+    }
+
+    private bool IsSelfOrDescendant(DependencyObject current)
+    {
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, this)) return true;
+            current = current is System.Windows.Media.Visual or
+                System.Windows.Media.Media3D.Visual3D
+                ? System.Windows.Media.VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out ScreenPoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenPoint
+    {
+        internal int X;
+        internal int Y;
+    }
 
     private void FinishNativeStroke()
     {
