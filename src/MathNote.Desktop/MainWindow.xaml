@@ -836,6 +836,8 @@
                                         IsHitTestVisible="False" />
                                 <Canvas x:Name="ObjectLayer" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="False" />
+                                <Canvas x:Name="ContentLayer" Width="920" Height="1300"
+                                        Background="{x:Null}" IsHitTestVisible="False" />
                                 <local:PressureAwareInkCanvas x:Name="Board" Width="920" Height="1300"
                                            Background="Transparent"
                                            ForceCursor="True"
@@ -853,7 +855,7 @@
                                            PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />
                                 <Canvas x:Name="PdfContrastLayer" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="False" />
-                                <Canvas x:Name="ContentLayer" Width="920" Height="1300"
+                                <Canvas x:Name="ChromeLayer" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="False" />
                                 <Canvas x:Name="InkSelectionOverlay" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="True" />

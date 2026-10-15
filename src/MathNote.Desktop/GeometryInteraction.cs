@@ -242,6 +242,7 @@ public partial class MainWindow
         ObjectLayer.Children.Clear();
         PdfContrastLayer.Children.Clear();
         ContentLayer.Children.Clear();
+        ChromeLayer.Children.Clear();
         if (_document is null) return;
         Board.Width = PageWidth;
         Board.Height = NotebookHeight();
@@ -255,6 +256,8 @@ public partial class MainWindow
         PdfContrastLayer.Height = Board.Height;
         ContentLayer.Width = Board.Width;
         ContentLayer.Height = Board.Height;
+        ChromeLayer.Width = Board.Width;
+        ChromeLayer.Height = Board.Height;
         InkSelectionOverlay.Width = Board.Width;
         InkSelectionOverlay.Height = Board.Height;
         UpdateBoardScrollExtent();
@@ -434,6 +437,14 @@ public partial class MainWindow
         Canvas.SetLeft(element, x);
         Canvas.SetTop(element, y);
         ContentLayer.Children.Add(element);
+    }
+
+    private void AddChromeChild(UIElement element, double x, double y)
+    {
+        element.IsHitTestVisible = false;
+        Canvas.SetLeft(element, x);
+        Canvas.SetTop(element, y);
+        ChromeLayer.Children.Add(element);
     }
 
     private void AddPaperChild(UIElement element, double x, double y)
@@ -3122,7 +3133,7 @@ public partial class MainWindow
         };
         Canvas.SetLeft(_marqueeVisual, location.X);
         Canvas.SetTop(_marqueeVisual, location.Y);
-        ContentLayer.Children.Add(_marqueeVisual);
+        ChromeLayer.Children.Add(_marqueeVisual);
         Board.CaptureMouse();
     }
 

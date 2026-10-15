@@ -28,6 +28,7 @@ public partial class MainWindow
     private ImageResizeHandle _imageResizeHandle;
     private Point _notebookElementDragStart;
     private double _elementStartX, _elementStartY, _elementStartWidth, _elementStartHeight;
+    private double _elementStartCropLeft, _elementStartCropTop, _elementStartCropRight, _elementStartCropBottom;
     private bool _notebookElementChanged;
 
     private void RenderNotebookElements()
@@ -40,6 +41,16 @@ public partial class MainWindow
             if (!_embeddedAssets.TryGetValue(widget.AssetKey, out var bytes)) continue;
             var bitmap = DecodeBitmap(bytes);
             if (bitmap is null) continue;
+            var imageBrush = new ImageBrush(bitmap)
+            {
+                Stretch = Stretch.Fill,
+                ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+                Viewbox = new Rect(
+                    widget.CropLeft,
+                    widget.CropTop,
+                    System.Math.Max(0.01, 1 - widget.CropLeft - widget.CropRight),
+                    System.Math.Max(0.01, 1 - widget.CropTop - widget.CropBottom))
+            };
             AddCanvasChild(new Border
             {
                 Width = widget.Width, Height = widget.Height,
@@ -50,7 +61,7 @@ public partial class MainWindow
                 Opacity = widget.Opacity * (ghosted ? 0.2 : 1),
                 ClipToBounds = true,
                 IsHitTestVisible = false,
-                Child = new Image { Source = bitmap, Stretch = Stretch.Uniform, IsHitTestVisible = false }
+                Child = new Border { Background = imageBrush, IsHitTestVisible = false }
             }, widget.X, widget.Y);
             if (_selectedImageWidgetId == widget.Id && !widget.IsLocked)
                 RenderImageResizeHandles(widget);
@@ -125,7 +136,7 @@ public partial class MainWindow
         };
     }
 
-    private void RenderElementResizeHandle(double x, double y) => AddForegroundChild(new Rectangle
+    private void RenderElementResizeHandle(double x, double y) => AddChromeChild(new Rectangle
     {
         Width = 12, Height = 12, RadiusX = 2, RadiusY = 2,
         Fill = Brushes.White, Stroke = BrushOf("#4F46E5"), StrokeThickness = 2,
@@ -148,14 +159,14 @@ public partial class MainWindow
         RenderImageEdgeHandle(left, centerY, horizontal: false);
     }
 
-    private void RenderImageCornerHandle(double x, double y) => AddForegroundChild(new Ellipse
+    private void RenderImageCornerHandle(double x, double y) => AddChromeChild(new Ellipse
     {
         Width = 14, Height = 14,
         Fill = Brushes.White, Stroke = BrushOf("#4F46E5"), StrokeThickness = 2.5,
         IsHitTestVisible = false
     }, x - 7, y - 7);
 
-    private void RenderImageEdgeHandle(double x, double y, bool horizontal) => AddForegroundChild(new Rectangle
+    private void RenderImageEdgeHandle(double x, double y, bool horizontal) => AddChromeChild(new Rectangle
     {
         Width = horizontal ? 14 : 9, Height = horizontal ? 9 : 14,
         RadiusX = 2, RadiusY = 2,
@@ -255,15 +266,17 @@ public partial class MainWindow
             _imageResizeHandle = imageHandle;
             _elementStartX = image.X; _elementStartY = image.Y;
             _elementStartWidth = image.Width; _elementStartHeight = image.Height;
+            _elementStartCropLeft = image.CropLeft; _elementStartCropTop = image.CropTop;
+            _elementStartCropRight = image.CropRight; _elementStartCropBottom = image.CropBottom;
             _notebookElementDrag = image.IsLocked ? NotebookElementDrag.None :
                 imageHandle != ImageResizeHandle.None
                     ? NotebookElementDrag.ResizeImage : NotebookElementDrag.MoveImage;
             _viewModel.StatusText = image.IsLocked ? "Image selected • locked" :
                 imageHandle == ImageResizeHandle.None
-                    ? "Image selected • drag to move; use edge handles for width or height"
+                    ? "Image selected • drag to move; edge handles crop the image"
                     : IsCornerHandle(imageHandle)
                         ? "Resize image • corner handles preserve proportions"
-                        : "Resize image • edge handles adjust one dimension";
+                        : "Crop image • drag an edge to hide or reveal content";
         }
         if (_notebookElementDrag != NotebookElementDrag.None) Board.CaptureMouse();
         RenderNotebook();
@@ -355,29 +368,70 @@ public partial class MainWindow
     private void ResizeImageFromHandle(ImageWidget image, Vector delta)
     {
         const double minimumSize = 40;
+        const double minimumVisibleFraction = 0.01;
         int page = PageIndexForY(_elementStartY + _elementStartHeight / 2);
         double pageTop = PageTop(page), pageBottom = pageTop + PageHeightAt(page);
         double startRight = _elementStartX + _elementStartWidth;
         double startBottom = _elementStartY + _elementStartHeight;
+        double visibleWidthFraction = System.Math.Max(minimumVisibleFraction,
+            1 - _elementStartCropLeft - _elementStartCropRight);
+        double visibleHeightFraction = System.Math.Max(minimumVisibleFraction,
+            1 - _elementStartCropTop - _elementStartCropBottom);
+        double fullImageWidth = _elementStartWidth / visibleWidthFraction;
+        double fullImageHeight = _elementStartHeight / visibleHeightFraction;
 
         switch (_imageResizeHandle)
         {
             case ImageResizeHandle.Left:
-                image.X = System.Math.Clamp(_elementStartX + delta.X, 0, startRight - minimumSize);
-                image.Width = startRight - image.X;
+            {
+                double minimumDelta = System.Math.Max(-_elementStartX, -_elementStartCropLeft * fullImageWidth);
+                double maximumDelta = System.Math.Min(_elementStartWidth - minimumSize,
+                    (visibleWidthFraction - minimumVisibleFraction) * fullImageWidth);
+                double edgeDelta = System.Math.Clamp(delta.X, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
+                image.X = _elementStartX + edgeDelta;
+                image.Width = _elementStartWidth - edgeDelta;
+                image.CropLeft = System.Math.Clamp(_elementStartCropLeft + edgeDelta / fullImageWidth,
+                    0, 1 - _elementStartCropRight - minimumVisibleFraction);
                 return;
+            }
             case ImageResizeHandle.Right:
+            {
+                double minimumDelta = System.Math.Max(minimumSize - _elementStartWidth,
+                    -(visibleWidthFraction - minimumVisibleFraction) * fullImageWidth);
+                double maximumDelta = System.Math.Min(PageWidth - startRight,
+                    _elementStartCropRight * fullImageWidth);
+                double edgeDelta = System.Math.Clamp(delta.X, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
                 image.X = _elementStartX;
-                image.Width = System.Math.Clamp(_elementStartWidth + delta.X, minimumSize, PageWidth - _elementStartX);
+                image.Width = _elementStartWidth + edgeDelta;
+                image.CropRight = System.Math.Clamp(_elementStartCropRight - edgeDelta / fullImageWidth,
+                    0, 1 - _elementStartCropLeft - minimumVisibleFraction);
                 return;
+            }
             case ImageResizeHandle.Top:
-                image.Y = System.Math.Clamp(_elementStartY + delta.Y, pageTop, startBottom - minimumSize);
-                image.Height = startBottom - image.Y;
+            {
+                double minimumDelta = System.Math.Max(pageTop - _elementStartY, -_elementStartCropTop * fullImageHeight);
+                double maximumDelta = System.Math.Min(_elementStartHeight - minimumSize,
+                    (visibleHeightFraction - minimumVisibleFraction) * fullImageHeight);
+                double edgeDelta = System.Math.Clamp(delta.Y, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
+                image.Y = _elementStartY + edgeDelta;
+                image.Height = _elementStartHeight - edgeDelta;
+                image.CropTop = System.Math.Clamp(_elementStartCropTop + edgeDelta / fullImageHeight,
+                    0, 1 - _elementStartCropBottom - minimumVisibleFraction);
                 return;
+            }
             case ImageResizeHandle.Bottom:
+            {
+                double minimumDelta = System.Math.Max(minimumSize - _elementStartHeight,
+                    -(visibleHeightFraction - minimumVisibleFraction) * fullImageHeight);
+                double maximumDelta = System.Math.Min(pageBottom - startBottom,
+                    _elementStartCropBottom * fullImageHeight);
+                double edgeDelta = System.Math.Clamp(delta.Y, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
                 image.Y = _elementStartY;
-                image.Height = System.Math.Clamp(_elementStartHeight + delta.Y, minimumSize, pageBottom - _elementStartY);
+                image.Height = _elementStartHeight + edgeDelta;
+                image.CropBottom = System.Math.Clamp(_elementStartCropBottom - edgeDelta / fullImageHeight,
+                    0, 1 - _elementStartCropTop - minimumVisibleFraction);
                 return;
+            }
         }
 
         if (!IsCornerHandle(_imageResizeHandle)) return;

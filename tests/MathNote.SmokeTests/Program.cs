@@ -1528,7 +1528,8 @@ try
     byte[] pdfPageAsset = [137, 80, 78, 71, 1, 2, 3, 4];
     persisted.ImageWidgets.Add(new ImageWidget
     {
-        Name = "Diagram", AssetKey = assetKey, X = 100, Y = 260, Width = 320, Height = 200
+        Name = "Diagram", AssetKey = assetKey, X = 100, Y = 260, Width = 320, Height = 200,
+        CropLeft = 0.1, CropTop = 0.05, CropRight = 0.2, CropBottom = 0.15
     });
     byte[] ink = [1, 2, 3, 4, 5];
     await store.SaveAsync(new NotePackage(persisted, ink,
@@ -1560,7 +1561,11 @@ try
         loaded.Document.TextWidgets[1].Kind != TextWidgetKind.Equation ||
         loaded.Document.TextWidgets[2].VariationTable?.RangeStart != "−∞" ||
         loaded.Document.TextWidgets[2].VariationTable?.Intervals[1].Direction != VariationDirection.Increasing ||
-        loaded.Document.ImageWidgets.Count != 1 || loaded.Assets is null ||
+        loaded.Document.ImageWidgets.Count != 1 ||
+        loaded.Document.ImageWidgets[0].CropLeft != 0.1 ||
+        loaded.Document.ImageWidgets[0].CropTop != 0.05 ||
+        loaded.Document.ImageWidgets[0].CropRight != 0.2 ||
+        loaded.Document.ImageWidgets[0].CropBottom != 0.15 || loaded.Assets is null ||
         !loaded.Assets.TryGetValue(assetKey, out var loadedAsset) || !loadedAsset.SequenceEqual(imageAsset) ||
         !loaded.InkData.SequenceEqual(ink))
         throw new Exception("A saved notebook did not round-trip correctly.");

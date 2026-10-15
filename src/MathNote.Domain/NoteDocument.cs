@@ -170,6 +170,11 @@ public sealed class ImageWidget
     public double Y { get; set; } = 140;
     public double Width { get; set; } = 360;
     public double Height { get; set; } = 240;
+    /// <summary>Hidden source-image margins, normalized to the source bounds.</summary>
+    public double CropLeft { get; set; }
+    public double CropTop { get; set; }
+    public double CropRight { get; set; }
+    public double CropBottom { get; set; }
     public double Opacity { get; set; } = 1;
     public bool IsVisible { get; set; } = true;
     public bool IsLocked { get; set; }
@@ -178,6 +183,8 @@ public sealed class ImageWidget
     {
         Id = Id, Name = Name, AssetKey = AssetKey, MimeType = MimeType,
         X = X, Y = Y, Width = Width, Height = Height,
+        CropLeft = CropLeft, CropTop = CropTop,
+        CropRight = CropRight, CropBottom = CropBottom,
         Opacity = Opacity, IsVisible = IsVisible, IsLocked = IsLocked
     };
 }

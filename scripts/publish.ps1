@@ -17,7 +17,8 @@ if ($Installer) {
     if (-not $iscc) {
         $candidates = @(
             (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'),
-            (Join-Path $env:ProgramFiles 'Inno Setup 6/ISCC.exe')
+            (Join-Path $env:ProgramFiles 'Inno Setup 6/ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe')
         )
         foreach ($candidate in $candidates) {
             if (Test-Path $candidate) { $iscc = $candidate; break }

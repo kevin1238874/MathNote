@@ -1,5 +1,5 @@
 #define MyAppName "MathNote"
-#define MyAppVersion "0.8.1"
+#define MyAppVersion "0.8.2"
 #define MyAppExeName "MathNote.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\artifacts\installer
-OutputBaseFilename=MathNote_Setup_0.8.1
+OutputBaseFilename=MathNote_Setup_0.8.2
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

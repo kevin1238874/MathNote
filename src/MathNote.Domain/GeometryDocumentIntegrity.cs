@@ -181,8 +181,16 @@ public static class GeometryDocumentIntegrity
         foreach (var image in images)
             if (image.Id == Guid.Empty || string.IsNullOrWhiteSpace(image.AssetKey) ||
                 image.AssetKey.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                new[] { image.X, image.Y, image.Width, image.Height, image.Opacity }.Any(value => !double.IsFinite(value)) ||
-                image.Width < 20 || image.Height < 20 || image.Opacity is < 0 or > 1)
+                new[]
+                {
+                    image.X, image.Y, image.Width, image.Height, image.Opacity,
+                    image.CropLeft, image.CropTop, image.CropRight, image.CropBottom
+                }.Any(value => !double.IsFinite(value)) ||
+                image.Width < 20 || image.Height < 20 || image.Opacity is < 0 or > 1 ||
+                image.CropLeft is < 0 or >= 1 || image.CropTop is < 0 or >= 1 ||
+                image.CropRight is < 0 or >= 1 || image.CropBottom is < 0 or >= 1 ||
+                image.CropLeft + image.CropRight >= 0.99 ||
+                image.CropTop + image.CropBottom >= 0.99)
                 issues.Add($"Image widget {image.Id} is invalid.");
 
         var state = new Dictionary<Guid, byte>();

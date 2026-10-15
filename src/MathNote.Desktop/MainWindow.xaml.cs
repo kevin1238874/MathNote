@@ -289,6 +289,14 @@ public partial class MainWindow : Window
                 image.Width = System.Math.Clamp(image.Width, 40, PageWidth);
                 image.Height = System.Math.Clamp(image.Height, 40, 1000);
                 image.Opacity = System.Math.Clamp(image.Opacity, 0.1, 1);
+                image.CropLeft = double.IsFinite(image.CropLeft) ? System.Math.Clamp(image.CropLeft, 0, 0.98) : 0;
+                image.CropTop = double.IsFinite(image.CropTop) ? System.Math.Clamp(image.CropTop, 0, 0.98) : 0;
+                image.CropRight = double.IsFinite(image.CropRight) ? System.Math.Clamp(image.CropRight, 0, 0.98) : 0;
+                image.CropBottom = double.IsFinite(image.CropBottom) ? System.Math.Clamp(image.CropBottom, 0, 0.98) : 0;
+                if (image.CropLeft + image.CropRight >= 0.99)
+                    image.CropLeft = image.CropRight = 0;
+                if (image.CropTop + image.CropBottom >= 0.99)
+                    image.CropTop = image.CropBottom = 0;
             }
             foreach (var graph in _document.Graphs)
             {
