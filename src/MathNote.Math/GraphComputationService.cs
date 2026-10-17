@@ -285,7 +285,9 @@ public static class GraphComputationService
             double left = expression.Evaluate(x - step * .35, parameters);
             double right = expression.Evaluate(x + step * .35, parameters);
             double center = expression.Evaluate(x, parameters);
-            bool divergent = !double.IsFinite(center) ||
+            bool finiteLeft = double.IsFinite(left);
+            bool finiteRight = double.IsFinite(right);
+            bool divergent = (!double.IsFinite(center) && (finiteLeft || finiteRight)) ||
                 (double.IsFinite(left) && double.IsFinite(right) &&
                  System.Math.Abs(left) > 100 && System.Math.Abs(right) > 100 &&
                  System.Math.Abs(left - right) > 100);

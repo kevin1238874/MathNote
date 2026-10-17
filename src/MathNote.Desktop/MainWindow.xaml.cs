@@ -881,6 +881,9 @@ public partial class MainWindow : Window
             await RefreshListAsync();
         });
 
+    private void NewNotebookMenu_Click(object sender, RoutedEventArgs e) =>
+        OpenGroupMenu(sender);
+
     private async void Save_Click(object sender, RoutedEventArgs e) =>
         await Safely(async () => { await SaveCurrentAsync(); await RefreshListAsync(); });
 

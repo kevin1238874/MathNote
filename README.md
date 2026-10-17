@@ -87,6 +87,8 @@ GeoGebra code or branding. Degenerate constructions are rejected without corrupt
 
 ### Ink and PDF annotation (Phase 6)
 
+- Create a notebook directly from all or selected PDF pages, using the PDF filename as the note
+  title and starting on the first PDF page without inserting an empty sheet.
 - Import all or selected pages from a PDF as protected notebook backgrounds. Source page order,
   portrait/landscape proportions and physical PDF dimensions are retained inside `.mathnote`;
   reopening does not require the original PDF.

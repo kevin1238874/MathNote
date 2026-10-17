@@ -769,19 +769,50 @@ public partial class MainWindow
         if (height > 620) { height = 620; width = height * bitmap.PixelWidth / System.Math.Max(1d, bitmap.PixelHeight); }
         string key = $"{Guid.NewGuid():N}.png";
         _embeddedAssets[key] = bytes;
-        int page = CurrentPageIndex();
         int offset = _document.ImageWidgets.Count % 6;
+        Point placement = ClipboardImagePlacement(width, height, offset * 12);
         var widget = new ImageWidget
         {
             Name = string.IsNullOrWhiteSpace(name) ? "Pasted image" : name,
             AssetKey = key, MimeType = "image/png", Width = width, Height = height,
-            X = System.Math.Clamp((PageWidth - width) / 2 + offset * 12, 0, PageWidth - width),
-            Y = PageTop(page) + 90 + offset * 12
+            X = placement.X,
+            Y = placement.Y
         };
         _document.ImageWidgets.Add(widget);
         SetTool(ToolMode.Move); _selectedImageWidgetId = widget.Id;
         RecordChange(); RenderNotebook();
         _viewModel.StatusText = "Image pasted and embedded in notebook";
         return true;
+    }
+
+    private Point ClipboardImagePlacement(double width, double height, double stagger)
+    {
+        Point anchor;
+        if (Board.IsMouseOver)
+        {
+            anchor = Mouse.GetPosition(Board);
+        }
+        else
+        {
+            double scaleX = System.Math.Max(0.0001, _scale.ScaleX);
+            double scaleY = System.Math.Max(0.0001, _scale.ScaleY);
+            anchor = new Point(
+                (BoardScroller.HorizontalOffset + BoardScroller.ViewportWidth / 2 - BoardHost.Margin.Left) / scaleX,
+                (BoardScroller.VerticalOffset + BoardScroller.ViewportHeight / 2 - BoardHost.Margin.Top) / scaleY);
+        }
+
+        int page = PageIndexForY(anchor.Y);
+        return ClampPastedObjectPosition(anchor, width, height,
+            PageTop(page), PageHeightAt(page), stagger);
+    }
+
+    private static Point ClampPastedObjectPosition(
+        Point anchor, double width, double height, double pageTop, double pageHeight, double stagger)
+    {
+        double maximumX = System.Math.Max(0, PageWidth - width);
+        double maximumY = System.Math.Max(pageTop, pageTop + pageHeight - height);
+        return new Point(
+            System.Math.Clamp(anchor.X - width / 2 + stagger, 0, maximumX),
+            System.Math.Clamp(anchor.Y - height / 2 + stagger, pageTop, maximumY));
     }
 }

@@ -19,6 +19,51 @@ public partial class MainWindow
         bool InsertAtEnd,
         int RenderWidth);
     private sealed record PdfProgressDialog(Window Window, ProgressBar Bar, TextBlock Status);
+    private sealed record PreparedPdfPages(
+        List<NotebookPage> Pages,
+        Dictionary<string, byte[]> Assets);
+
+    private async void NewFromPdf_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFileDialog
+        {
+            Title = "Create notebook from PDF",
+            Filter = "PDF documents (*.pdf)|*.pdf",
+            Multiselect = false
+        };
+        if (picker.ShowDialog(this) != true) return;
+
+        await Safely(async () =>
+        {
+            Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+            PdfSourceInfo source;
+            try { source = await PdfImportService.InspectAsync(picker.FileName); }
+            finally { Mouse.OverrideCursor = null; }
+
+            PdfImportOptions? options = PromptForPdfImport(source, creatingNotebook: true);
+            if (options is null) return;
+            IReadOnlyList<RenderedPdfPage>? rendered = await RenderPdfPagesAsync(
+                picker.FileName, source, options, creatingNotebook: true);
+            if (rendered is null) return;
+
+            long importedBytes = rendered.Sum(page => page.PngData.LongLength);
+            if (importedBytes > MaximumNotebookAssetBytes)
+                throw new InvalidDataException(
+                    "The selected PDF pages would make this notebook larger than 500 MB. " +
+                    "Choose fewer pages or use Standard rendering quality.");
+
+            PreparedPdfPages prepared = PreparePdfPages(source, rendered);
+            await SaveCurrentAsync();
+            string title = System.IO.Path.GetFileNameWithoutExtension(source.FileName).Trim();
+            if (title.Length == 0) title = VietnamTime.NotebookTitle(DateTimeOffset.UtcNow);
+            NotePackage package = await _notes.CreateFromPagesAsync(
+                title, prepared.Pages, prepared.Assets);
+            LoadPackage(package);
+            await RefreshListAsync();
+            _viewModel.StatusText =
+                $"Created '{title}' from {rendered.Count} PDF page(s) — ready for annotation";
+        });
+    }
 
     private async void ImportPdf_Click(object sender, RoutedEventArgs e)
     {
@@ -52,33 +97,9 @@ public partial class MainWindow
                     $"This import would exceed the notebook limit of {MaximumPages} pages. " +
                     $"Choose at most {MaximumPages - _document.PageCount} pages.");
 
-            using var cancellation = new CancellationTokenSource();
-            PdfProgressDialog progressDialog = CreatePdfProgressWindow(source.FileName, options.Pages.Count, cancellation);
-            var progress = new Progress<(int Completed, int Total)>(value =>
-            {
-                progressDialog.Bar.Maximum = value.Total;
-                progressDialog.Bar.Value = value.Completed;
-                progressDialog.Status.Text = $"Rendering page {value.Completed} of {value.Total}…";
-            });
-            IsEnabled = false;
-            progressDialog.Window.Show();
-            IReadOnlyList<RenderedPdfPage> rendered;
-            try
-            {
-                rendered = await PdfImportService.RenderAsync(
-                    picker.FileName, options.Pages, options.RenderWidth, progress, cancellation.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                _viewModel.StatusText = "PDF import cancelled — the notebook was not changed";
-                return;
-            }
-            finally
-            {
-                if (progressDialog.Window.IsVisible) progressDialog.Window.Close();
-                IsEnabled = true;
-                Activate();
-            }
+            IReadOnlyList<RenderedPdfPage>? rendered = await RenderPdfPagesAsync(
+                picker.FileName, source, options);
+            if (rendered is null) return;
 
             long importedBytes = rendered.Sum(page => page.PngData.LongLength);
             long currentBytes = _embeddedAssets.Values.Sum(value => value.LongLength);
@@ -89,22 +110,10 @@ public partial class MainWindow
 
             int insertAt = options.InsertAtEnd ? _document.PageCount : CurrentPageIndex() + 1;
             var later = CapturePageContent(page => page >= insertAt);
-            var importedPages = new List<NotebookPage>(rendered.Count);
-            foreach (RenderedPdfPage page in rendered)
-            {
-                string key = $"{Guid.NewGuid():N}.pdf-page.png";
-                _embeddedAssets[key] = page.PngData;
-                importedPages.Add(new NotebookPage
-                {
-                    SizeKind = PaperSizeKind.SourcePdf,
-                    WidthPoints = page.WidthPoints,
-                    HeightPoints = page.HeightPoints,
-                    PaperStyle = PaperStyle.Plain,
-                    BackgroundAssetKey = key,
-                    BackgroundSourceName = source.FileName,
-                    BackgroundSourcePage = page.SourceIndex + 1
-                });
-            }
+            PreparedPdfPages prepared = PreparePdfPages(source, rendered);
+            foreach ((string key, byte[] bytes) in prepared.Assets)
+                _embeddedAssets[key] = bytes;
+            List<NotebookPage> importedPages = prepared.Pages;
 
             _document.Pages.InsertRange(insertAt, importedPages);
             _document.PageCount += importedPages.Count;
@@ -120,9 +129,11 @@ public partial class MainWindow
         });
     }
 
-    private PdfImportOptions? PromptForPdfImport(PdfSourceInfo source)
+    private PdfImportOptions? PromptForPdfImport(PdfSourceInfo source, bool creatingNotebook = false)
     {
-        int remainingPages = System.Math.Max(0, MaximumPages - (_document?.PageCount ?? 0));
+        int remainingPages = creatingNotebook
+            ? MaximumPages
+            : System.Math.Max(0, MaximumPages - (_document?.PageCount ?? 0));
         int maximumSelection = System.Math.Min(PdfImportService.MaximumImportPages, remainingPages);
         var all = new RadioButton
         {
@@ -159,12 +170,14 @@ public partial class MainWindow
         var cancel = new Button { Content = "Cancel", Width = 92, Height = 38, IsCancel = true };
         var import = new Button
         {
-            Content = "Import pages", Width = 120, Height = 38, IsDefault = true,
+            Content = creatingNotebook ? "Create notebook" : "Import pages",
+            Width = creatingNotebook ? 138 : 120, Height = 38, IsDefault = true,
             Margin = new Thickness(8, 0, 0, 0), Background = BrushOf("#4F46E5"), Foreground = Brushes.White
         };
         var dialog = new Window
         {
-            Owner = this, Title = "Import PDF", Width = 520, Height = 570,
+            Owner = this, Title = creatingNotebook ? "New notebook from PDF" : "Import PDF",
+            Width = 520, Height = creatingNotebook ? 510 : 570,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = BrushOf("#F8FAFC")
         };
@@ -175,9 +188,12 @@ public partial class MainWindow
             {
                 IReadOnlyList<int> pages = PageRangeParser.Parse(all.IsChecked == true ? "all" : range.Text, source.PageCount);
                 if (pages.Count > maximumSelection)
-                    throw new FormatException($"This notebook has room for {maximumSelection} more page(s). Choose fewer PDF pages.");
+                    throw new FormatException(creatingNotebook
+                        ? $"A notebook can contain at most {maximumSelection} page(s). Choose fewer PDF pages."
+                        : $"This notebook has room for {maximumSelection} more page(s). Choose fewer PDF pages.");
                 int width = (quality.SelectedItem as ComboBoxItem)?.Tag is int value ? value : 1600;
-                result = new PdfImportOptions(pages, placement.SelectedIndex == 1, width);
+                result = new PdfImportOptions(pages,
+                    creatingNotebook || placement.SelectedIndex == 1, width);
                 dialog.DialogResult = true;
             }
             catch (FormatException exception)
@@ -192,12 +208,17 @@ public partial class MainWindow
         var content = new StackPanel { Margin = new Thickness(24) };
         content.Children.Add(new TextBlock
         {
-            Text = "Bring PDF pages into your notebook", FontSize = 22,
+            Text = creatingNotebook
+                ? "Create a notebook from this PDF"
+                : "Bring PDF pages into your notebook",
+            FontSize = 22,
             FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
         });
         content.Children.Add(new TextBlock
         {
-            Text = "The PDF becomes a protected page background. Your ink, highlights, text, equations and geometry stay editable above it.",
+            Text = creatingNotebook
+                ? "The selected PDF pages become the notebook pages from page 1 — no blank page is added. All annotation tools remain editable above them."
+                : "The PDF becomes a protected page background. Your ink, highlights, text, equations and geometry stay editable above it.",
             Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 5, 0, 18)
         });
@@ -206,18 +227,83 @@ public partial class MainWindow
         content.Children.Add(all); content.Children.Add(selected); content.Children.Add(range);
         content.Children.Add(new TextBlock
         {
-            Text = $"Examples: 1,3-5 imports pages 1, 3, 4 and 5. This notebook has room for {remainingPages} more page(s).",
+            Text = creatingNotebook
+                ? $"Examples: 1,3-5 uses pages 1, 3, 4 and 5. A notebook can contain up to {remainingPages} pages."
+                : $"Examples: 1,3-5 imports pages 1, 3, 4 and 5. This notebook has room for {remainingPages} more page(s).",
             FontSize = 12, Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 7, 0, 0)
         });
-        content.Children.Add(new TextBlock { Text = "Place pages", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) });
-        content.Children.Add(placement);
+        if (!creatingNotebook)
+        {
+            content.Children.Add(new TextBlock { Text = "Place pages", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) });
+            content.Children.Add(placement);
+        }
         content.Children.Add(new TextBlock { Text = "Rendering quality", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) });
         content.Children.Add(quality); content.Children.Add(error);
         var buttonHost = new Border { Child = buttons, Margin = new Thickness(0, 20, 0, 0) };
         content.Children.Add(buttonHost);
         dialog.Content = content;
         return dialog.ShowDialog() == true ? result : null;
+    }
+
+    private async Task<IReadOnlyList<RenderedPdfPage>?> RenderPdfPagesAsync(
+        string filePath,
+        PdfSourceInfo source,
+        PdfImportOptions options,
+        bool creatingNotebook = false)
+    {
+        using var cancellation = new CancellationTokenSource();
+        PdfProgressDialog progressDialog = CreatePdfProgressWindow(
+            source.FileName, options.Pages.Count, cancellation, creatingNotebook);
+        var progress = new Progress<(int Completed, int Total)>(value =>
+        {
+            progressDialog.Bar.Maximum = value.Total;
+            progressDialog.Bar.Value = value.Completed;
+            progressDialog.Status.Text = $"Rendering page {value.Completed} of {value.Total}…";
+        });
+        IsEnabled = false;
+        progressDialog.Window.Show();
+        try
+        {
+            return await PdfImportService.RenderAsync(
+                filePath, options.Pages, options.RenderWidth, progress, cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            _viewModel.StatusText = creatingNotebook
+                ? "PDF notebook creation cancelled — no notebook was created"
+                : "PDF import cancelled — the notebook was not changed";
+            return null;
+        }
+        finally
+        {
+            if (progressDialog.Window.IsVisible) progressDialog.Window.Close();
+            IsEnabled = true;
+            Activate();
+        }
+    }
+
+    private static PreparedPdfPages PreparePdfPages(
+        PdfSourceInfo source, IReadOnlyList<RenderedPdfPage> rendered)
+    {
+        var pages = new List<NotebookPage>(rendered.Count);
+        var assets = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (RenderedPdfPage page in rendered)
+        {
+            string key = $"{Guid.NewGuid():N}.pdf-page.png";
+            assets[key] = page.PngData;
+            pages.Add(new NotebookPage
+            {
+                SizeKind = PaperSizeKind.SourcePdf,
+                WidthPoints = page.WidthPoints,
+                HeightPoints = page.HeightPoints,
+                PaperStyle = PaperStyle.Plain,
+                BackgroundAssetKey = key,
+                BackgroundSourceName = source.FileName,
+                BackgroundSourcePage = page.SourceIndex + 1
+            });
+        }
+        return new PreparedPdfPages(pages, assets);
     }
 
     private static Border InfoCard(string text) => new()
@@ -227,19 +313,26 @@ public partial class MainWindow
         Child = new TextBlock { Text = text, Foreground = BrushOf("#3730A3"), TextWrapping = TextWrapping.Wrap }
     };
 
-    private PdfProgressDialog CreatePdfProgressWindow(string fileName, int total, CancellationTokenSource cancellation)
+    private PdfProgressDialog CreatePdfProgressWindow(
+        string fileName, int total, CancellationTokenSource cancellation,
+        bool creatingNotebook = false)
     {
         var progress = new ProgressBar { Height = 8, Maximum = total, Margin = new Thickness(0, 18, 0, 10) };
         var status = new TextBlock { Text = $"Preparing {total} page(s)…", Foreground = BrushOf("#475569") };
         var cancel = new Button { Content = "Cancel", Width = 92, Height = 36, Margin = new Thickness(0, 18, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
         cancel.Click += (_, _) => { cancel.IsEnabled = false; cancel.Content = "Cancelling…"; cancellation.Cancel(); };
         var root = new StackPanel { Margin = new Thickness(24) };
-        root.Children.Add(new TextBlock { Text = "Importing PDF", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        root.Children.Add(new TextBlock
+        {
+            Text = creatingNotebook ? "Creating notebook from PDF" : "Importing PDF",
+            FontSize = 20, FontWeight = FontWeights.SemiBold
+        });
         root.Children.Add(new TextBlock { Text = fileName, Foreground = BrushOf("#64748B"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) });
         root.Children.Add(progress); root.Children.Add(status); root.Children.Add(cancel);
         var window = new Window
         {
-            Owner = this, Title = "Import PDF", Width = 460, Height = 245,
+            Owner = this, Title = creatingNotebook ? "New notebook from PDF" : "Import PDF",
+            Width = 460, Height = 245,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = Brushes.White, ShowInTaskbar = false,
             Content = root

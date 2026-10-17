@@ -23,6 +23,18 @@ static void Equal(double expected, double actual)
         throw new Exception($"Expected {expected}; actual {actual}");
 }
 
+MethodInfo clampPastePosition = typeof(MainWindow).GetMethod(
+    "ClampPastedObjectPosition", BindingFlags.Static | BindingFlags.NonPublic)
+    ?? throw new Exception("Clipboard image placement helper is unavailable.");
+var visiblePaste = (Point)clampPastePosition.Invoke(null,
+    [new Point(460, 700), 400d, 200d, 0d, 1300d, 0d])!;
+Equal(260, visiblePaste.X);
+Equal(600, visiblePaste.Y);
+var edgePaste = (Point)clampPastePosition.Invoke(null,
+    [new Point(900, 1290), 400d, 200d, 0d, 1300d, 12d])!;
+Equal(520, edgePaste.X);
+Equal(1100, edgePaste.Y);
+
 var utcSample = new DateTimeOffset(2026, 10, 12, 9, 39, 0, TimeSpan.Zero);
 if (VietnamTime.Format(utcSample) != "12/10/2026 16:39" ||
     VietnamTime.ToHanoi(utcSample).Offset != TimeSpan.FromHours(7) ||
@@ -36,6 +48,28 @@ Equal(512, ExpressionEvaluator.Compile("2^3^2")(0));
 Equal(3, ExpressionEvaluator.Compile("sqrt(9)")(0));
 Equal(10, ExpressionEvaluator.Compile("log(100) + ln(e^8)")(0));
 Equal(7, ExpressionEvaluator.Compile("y = 2x + 3")(2));
+MethodInfo normalizeGraphInput = typeof(MainWindow).GetMethod(
+    "NormalizeGraphInput", BindingFlags.Static | BindingFlags.NonPublic)
+    ?? throw new Exception("Graph input normalizer is unavailable.");
+static string NormalizeGraph(MethodInfo method, string expression) =>
+    (string)(method.Invoke(null, [expression]) ?? throw new Exception("Graph input normalization returned null."));
+string latexCosineCube = NormalizeGraph(normalizeGraphInput, @"y = \cos^{3}(x)");
+Equal(1, ExpressionEvaluator.Compile(latexCosineCube)(0));
+Equal(-1, ExpressionEvaluator.Compile(latexCosineCube)(System.Math.PI));
+Equal(1, ExpressionEvaluator.Compile(NormalizeGraph(normalizeGraphInput, @"\sin^2(x)"))(System.Math.PI / 2));
+Equal(System.Math.Pow(System.Math.Cos(.4 + System.Math.Sin(.4)), 3),
+    ExpressionEvaluator.Compile(NormalizeGraph(normalizeGraphInput, @"\cos^{3}(x+\sin(x))"))(.4));
+Equal(0, ExpressionEvaluator.Compile(NormalizeGraph(normalizeGraphInput, @"\arccos(x)"))(1));
+MethodInfo graphExpressionLabel = typeof(MainWindow).GetMethod(
+    "GraphExpressionLabel", BindingFlags.Static | BindingFlags.NonPublic)
+    ?? throw new Exception("Graph expression label formatter is unavailable.");
+var labelledGraph = new GraphWidget();
+var labelledExpression = new GraphExpression { Name = "f_12", Expression = "x^2" };
+labelledGraph.Expressions.Add(labelledExpression);
+string graphLabel = (string)(graphExpressionLabel.Invoke(null, [labelledGraph, labelledExpression])
+    ?? throw new Exception("Graph expression label formatting returned null."));
+if (!graphLabel.StartsWith("f₁₂:", StringComparison.Ordinal) || graphLabel.Contains("f_12", StringComparison.Ordinal))
+    throw new Exception("Graph function indices were not rendered as mathematical subscripts.");
 foreach (string latex in new[]
 {
     @"\begin{matrix}a&b\\c&d\end{matrix}",
@@ -223,7 +257,8 @@ if (wrappedAbsoluteVariation.Boundaries.Any(value => value.IsDiscontinuity) ||
 var squareRootVariation = GraphComputationService.VariationTable(
     ExpressionEvaluator.CompileExpression("sqrt(x-1)"),
     double.NegativeInfinity, double.PositiveInfinity);
-if (!squareRootVariation.Boundaries.Any(value => value.IsDiscontinuity && System.Math.Abs(value.X - 1) < 0.01) ||
+if (squareRootVariation.Boundaries.Count != 3 || squareRootVariation.Intervals.Count != 2 ||
+    !squareRootVariation.Boundaries.Any(value => value.IsDiscontinuity && System.Math.Abs(value.X - 1) < 0.01) ||
     squareRootVariation.Intervals[0].Trend != VariationTrend.Undefined ||
     squareRootVariation.Intervals[^1].Trend != VariationTrend.Increasing)
     throw new Exception("The variation table did not preserve a one-sided domain boundary.");
@@ -1599,6 +1634,24 @@ try
     var datedNote = await new NoteService(store).CreateAsync();
     if (datedNote.Document.Title != VietnamTime.NotebookTitle(datedNote.Document.CreatedUtc))
         throw new Exception("New notebooks are not named from their Hanoi creation time.");
+    string pdfAssetKey = "created-from-pdf-page.png";
+    var pdfNotebook = await new NoteService(store).CreateFromPagesAsync(
+        "Lesson handout",
+        [
+            new NotebookPage
+            {
+                SizeKind = PaperSizeKind.SourcePdf, WidthPoints = 595.28, HeightPoints = 841.89,
+                PaperStyle = PaperStyle.Plain, BackgroundAssetKey = pdfAssetKey,
+                BackgroundSourceName = "lesson.pdf", BackgroundSourcePage = 1
+            }
+        ],
+        new Dictionary<string, byte[]> { [pdfAssetKey] = pdfPageAsset });
+    if (pdfNotebook.Document.Title != "Lesson handout" ||
+        pdfNotebook.Document.PageCount != 1 || pdfNotebook.Document.Pages.Count != 1 ||
+        pdfNotebook.Document.Pages[0].SizeKind != PaperSizeKind.SourcePdf ||
+        pdfNotebook.Document.Pages[0].BackgroundSourcePage != 1 ||
+        pdfNotebook.Assets is null || !pdfNotebook.Assets.ContainsKey(pdfAssetKey))
+        throw new Exception("Creating a notebook directly from PDF pages added or lost page content.");
 }
 finally
 {

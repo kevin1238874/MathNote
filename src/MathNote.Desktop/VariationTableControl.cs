@@ -41,10 +41,11 @@ internal sealed class VariationTableControl : FrameworkElement
         var line = Brush("#94A3B8");
         var faint = Brush("#F8FAFC");
         var undefined = Brush("#F1F5F9");
+        string functionName = GeometryNameService.ToDisplayName(_table.FunctionName);
 
         context.DrawRoundedRectangle(Brushes.White, null, new Rect(0, 0, width, height), 9, 9);
         context.DrawRoundedRectangle(softAccent, null, new Rect(10, 8, 31, 25), 7, 7);
-        DrawText(context, _table.FunctionName, 13, FontWeights.SemiBold, accent,
+        DrawText(context, functionName, 13, FontWeights.SemiBold, accent,
             new Point(25.5, 20.5), TextAlignment.Center, dpi, MathTypeface);
         DrawText(context, _table.Expression, 13, FontWeights.Normal, ink,
             new Point(49, 20), TextAlignment.Left, dpi, MathTypeface);
@@ -67,9 +68,9 @@ internal sealed class VariationTableControl : FrameworkElement
 
         DrawText(context, "x", 14, FontWeights.SemiBold, ink,
             new Point(labelWidth / 2, top + xRowHeight / 2), TextAlignment.Center, dpi, MathTypeface);
-        DrawText(context, $"{_table.FunctionName}′(x)", 13, FontWeights.SemiBold, ink,
+        DrawText(context, $"{functionName}′(x)", 13, FontWeights.SemiBold, ink,
             new Point(labelWidth / 2, top + xRowHeight + derivativeRowHeight / 2), TextAlignment.Center, dpi, MathTypeface);
-        DrawText(context, _table.FunctionName, 14, FontWeights.SemiBold, ink,
+        DrawText(context, functionName, 14, FontWeights.SemiBold, ink,
             new Point(labelWidth / 2, valueTop + (bottom - valueTop) / 2), TextAlignment.Center, dpi, MathTypeface);
 
         int boundaryCount = _table.Boundaries.Count;

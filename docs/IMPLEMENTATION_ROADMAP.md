@@ -1,6 +1,6 @@
 # MathNote implementation roadmap
 
-Updated: 2026-10-16
+Updated: 2026-10-17
 
 This document turns the product brief into verifiable delivery phases. A feature is marked
 `Complete` only when the end-to-end workflow works, persists correctly, and has a regression
@@ -17,15 +17,15 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 4. Advanced mathematics and polish | Complete | Offline CAS, embedded 3D/statistics, advanced graph analysis/export and Windows release checks pass |
 | 5. Notebook authoring | Complete | Editable text/images, page navigation, selective export, clipboard paste and compact ink controls persist correctly |
 | 6. Ink and PDF | Complete | Imported PDFs can be annotated as notebook pages and the complete ink, equation and paper workflow persists and exports faithfully |
-| 7. Graph, function transformations and statistics | In progress | Variation tables, dependable function transformations and guided statistical data workflows are correct, friendly, persisted and covered by mathematical regression tests |
+| 7. Graph foundations and statistics prototype | Complete | Persisted graph, transformation, variation-table and prototype statistics workflows provide a stable base without blocking later architecture work |
 | 8. Architecture and performance | Planned | Large notebooks remain responsive after interaction modules, undo, migrations, recomputation and page rendering are made scalable and testable |
 | 9. Professional UI and UX | Planned | The complete app is responsive, accessible, themeable and reliable across mouse, keyboard, touch, stylus, HiDPI and multi-monitor use |
 | 10. QA and distribution | Planned | Automated UI/recovery/performance checks and a signed, checksummed, update-capable Windows release pipeline are production-ready |
-| 11. Unified mathematical objects | Backlog | Graph, analysis and geometry objects share a consistent selectable, editable dependency model |
+| 11. Unified graph and mathematical objects | Planned | The completed 2D Graph workflow and geometry share a consistent selectable, editable dependency model |
 | 11.1. Advanced geometry and geometry completion | Planned | Advanced 2D constructions, conics, loci, inversion and ambiguous selections are dependable, editable and dependency-aware |
 | 12. Projects and note library | Planned | Projects reliably contain and organize notes, with searchable management, migration, persistence and recovery coverage |
 | 13. Localization | Planned | The complete UI is localizable, Vietnamese is the default and switching languages is reliable and persistent |
-| 14. Functions, CAS and statistics completion | Planned | Function analysis, CAS and statistics workflows create correct, editable notebook objects with full persistence |
+| 14. CAS and statistics completion | Planned | Guided CAS and statistics workflows create correct, editable notebook objects with full persistence |
 | 15. Personalization | Planned | Users can safely personalize paper, watermark, pointer and decorative presentation without harming readability or export |
 | 16. Integrated scientific calculator | Planned | A built-in calculator provides verified 580-style and 880-style scientific workflows, persistent state and direct note insertion |
 
@@ -265,6 +265,9 @@ selectable and editable.
 - Import a PDF as one or more notebook pages, preserving source order, page dimensions,
   orientation and crop boxes. Let the user import the complete document or a validated page
   selection, and reject corrupt, unsupported or password-protected files with a useful error.
+- Offer PDF as a first-class notebook creation source. A note created from PDF starts directly on
+  the first selected source page, takes a sensible title from the file and never prepends the
+  default blank A4 page.
 - Store imported PDF data or bounded per-page assets inside the `.mathnote` package so the note
   remains fully offline and portable. Reopening, backup recovery, editable export and duplication
   must retain the exact page-to-source mapping without depending on the original PDF path.
@@ -319,67 +322,16 @@ Delivered:
   validation for background references, and regression coverage for recognition, PDF rendering,
   page metadata, equation objects and asset round-trips.
 
-## Phase 7 delivery — graph, function transformations and statistics
+## Phase 7 delivered — graph foundations and statistics prototype
 
-Phase 7 expands the mathematical engines and their dedicated workspaces. It delivers reliable,
-teachable workflows first; Phase 11 later unifies their object/dependency lifecycle with geometry,
-and Phase 14 later completes the final function/CAS/statistics authoring experience. Solid 3D is
-explicitly deferred until after the 2D graph, transformation and statistics work below is complete.
+Phase 7 is closed as a foundation milestone rather than treated as the final graph or statistics
+experience. It established persisted 2D graph workspaces, linked function transformations, the
+first structured variation-table workflow and an exploratory statistics workspace. Finishing the
+Graph product now belongs to Phase 11, where it can share one object and dependency model with
+geometry. Reworking Statistics into a dependable authoring experience belongs to Phase 14 beside
+CAS. Neither deferred area blocks the architecture and product-quality work in Phases 8-10.
 
-- Add tangent and normal lines at a selected point or x-value, domain/range analysis with
-  interval controls, a draggable trace point and a bounded numerical equation solver with
-  convergence diagnostics instead of silent guesses.
-- Add a first-class variation-table workflow. The user chooses a function and interval, reviews
-  domain breaks and critical points, then inserts a modern editable table containing the x row,
-  derivative-sign row, monotonic arrows, extrema and finite values or one-sided-limit states.
-  A zero derivative alone must not be mislabeled as an extremum; discontinuities and uncertain
-  numerical results must be shown explicitly instead of connected or guessed.
-- Treat function transformations as a primary authoring workflow rather than a text shortcut.
-  Provide a friendly visual editor for horizontal/vertical translation, x/y reflection,
-  horizontal/vertical scaling and composition; show the generated expression and a live preview,
-  keep an explicit persisted relationship to the source function, and update transformed functions
-  deterministically when the source or parameters change. Include undo, validation, naming,
-  accessible keyboard navigation and clear explanations of transformation order.
-- Replace the statistics free-form input with a guided data-source UI. The user first chooses
-  discrete or continuous data, then raw observations, frequency counts or relative-frequency
-  input. Continuous grouped data supports class boundaries and unequal widths; relative
-  frequencies accept decimal or percent input and validate their total without silently normalizing
-  invalid rows.
-- Visualize statistical data as a real table, not console-like text. Depending on the selected
-  mode, show value or class interval, class centre, count, relative frequency, cumulative count,
-  cumulative relative frequency and percent. Invalid/missing cells remain visible with row-level
-  guidance. Offer appropriate chart choices (bar/stick, histogram with density for unequal class
-  widths, frequency polygon, cumulative curve, box plot and scatter plot) without offering
-  mathematically unsuitable combinations.
-- Complete data plotting and regression for multiple named series, configurable columns,
-  residuals, fit diagnostics and supported regression families. Use a modern editor organized as
-  Data, Table, Chart and Summary views with live preview, useful examples, sensible defaults and
-  no modal error loop for ordinary input mistakes.
-- Defer hardware-accelerated solid 3D rendering, polyhedra and expanded 3D construction and
-  measurement to a later phase. Preserve and maintain the existing wireframe workspace only;
-  Phase 7 must not spend delivery time expanding item 4.
-- Keep graph and 3D camera navigation independent from notebook zoom, with pointer-centred zoom,
-  predictable pan/orbit gestures and export output matching the visible workspace.
-- Add numerical regression tests for discontinuities, repeated roots, solver non-convergence,
-  variation-sign changes, transformation dependencies, discrete/continuous frequency tables,
-  unequal-width histograms and regression datasets. Heavy computation must be cancellable and must
-  not block notebook input.
-
-Phase 7 execution order:
-
-1. Guided statistics data model, input UI, frequency/relative-frequency validation and table view.
-2. Function transformations with persisted dependencies and a polished visual editor.
-3. Variation tables plus tangent/normal, trace and bounded numerical solving for 2D graphs.
-4. Multi-series regression, residuals and fit diagnostics.
-5. Mathematical regression tests, accessibility review and interaction polish across all four
-   increments. Solid 3D remains deferred.
-
-Phase 7 exit condition: the advanced graph, function-transformation and statistics commands produce
-mathematically verified, persisted results; variation tables, trace, solver, transformation and
-regression workflows remain interactive and approachable; unsupported or ambiguous inputs fail
-safely with actionable, row-level feedback. Solid 3D is not part of this exit condition.
-
-Delivered so far:
+Delivered:
 
 - Added the guided statistics source workflow for discrete/continuous data and raw,
   frequency-count or relative-frequency input. The editor now has dedicated Table and Summary
@@ -404,9 +356,22 @@ Delivered so far:
   thickness, pressure toggle and curve change saves immediately across launches. Mouse strokes
   and the highlighter retain predictable uniform width, pressure data remains in native ISF, and
   the existing keyboard/barrel-button/eraser-tip paths remain unchanged.
-- Remaining Phase 7 work is tangent/normal and trace/solver refinement, followed by multi-series
-  regression/residual diagnostics and a final accessibility/interaction pass. Expanded solid 3D
-  remains deferred as requested.
+- Kept graph and 3D camera navigation independent from notebook zoom, including pointer-centred
+  graph zoom, direct graph panning and export of the visible graph workspace.
+
+Deferred by design:
+
+- Tangent/normal, domain/range, trace, bounded numerical solving, restored hidden graph-analysis
+  tools and the final graph object lifecycle move to Phase 11.
+- Statistics data entry, frequency tables, charts, distributions, multi-series regression,
+  residual diagnostics and final interaction/accessibility work move to Phase 14. The current
+  Statistics workspace is a prototype and must not be treated as the finished workflow.
+- Hardware-accelerated solid 3D rendering, polyhedra and expanded 3D construction remain future
+  work outside this phase.
+
+Phase 7 exit condition: the delivered graph, transformation, variation-table and prototype
+statistics state persists and exports without corrupting a notebook; known incomplete workflows
+are explicitly routed to Phase 11 or Phase 14 instead of accumulating as unowned Phase 7 work.
 
 ## Phase 8 planned delivery — architecture and performance
 
@@ -506,16 +471,44 @@ Phase 10 exit condition: a release candidate passes automated UI, recovery and p
 the installer and portable archive are version-consistent, signed and checksummed; upgrade,
 uninstall and update recovery are verified; and GitHub Release creation is reproducible.
 
-## Phase 11 backlog — unified mathematical objects
+## Phase 11 planned delivery — unified graph and mathematical objects
 
-- Restore graph Roots, Inflections and Asymptotes after their numerical algorithms, option
-  forms and object lifecycle reach the same quality as the retained analysis tools.
-- Replace the temporary Clear results command with object-level selection, visibility and
-  deletion so calculated objects behave consistently with geometry.
-- Unify graph functions, calculated points/curves and 2D geometry behind one construction
-  model, allowing geometry tools to target plotted functions without conversion.
+Phase 11 owns completion of the 2D Graph experience as well as the shared mathematical-object
+model required by advanced geometry. It replaces the current split between graph cards, analysis
+results and geometry objects before either area receives more isolated features.
+
+- Unify graph functions, calculated points/curves/lines and 2D geometry behind one construction
+  model, allowing geometry tools to target plotted functions without conversion. Every object has
+  a stable ID, definition, dependencies, visibility, style, selection, undo/redo and persistence.
+- Replace the temporary Clear results behaviour with object-level selection, visibility, deletion
+  and dependency-aware updates so calculated results behave consistently with geometry.
+- Complete tangent and normal lines at a selected graph point or x-value, domain/range analysis
+  with interval controls, a draggable trace point and a bounded numerical equation solver. Solver
+  failures and convergence limits must be explicit rather than returned as silent guesses.
+- Restore Roots, Inflections and Asymptotes only after their algorithms, modern option forms and
+  object lifecycles meet the same quality as the retained Extrema, Intersection, Derivative and
+  Integral tools.
+- Finish value and variation tables as linked graph results. They must refresh from their source,
+  support detach/manual editing where appropriate and represent undefined domains, limits and
+  uncertain numerical analysis without misleading output.
+- Replace the current Graph side panel with a cohesive graph-authoring UI built around Expressions,
+  Objects and Analysis. Tool-specific forms open with the relevant function/object preselected,
+  show a live mathematical preview, keep validation beside the affected field and surface failed
+  operations prominently. The panel remains usable at narrow widths and supports keyboard-only
+  navigation; shared theming and accessibility rules come from Phase 9.
+- Make graph/geometry interoperability first class: point-on-function, intersections between
+  functions and supported geometric objects, and reusable calculated points or lines all use the
+  same dependency and degeneracy rules.
 - Add a full math-layout renderer and richer LaTeX editor beyond the lightweight LaTeX-friendly
   input normalisation and compiled preview delivered in the current graph editor.
+- Add graph regression and interaction coverage for discontinuities, repeated roots, domain
+  boundaries, solver non-convergence, trace updates, linked transformations, object deletion,
+  save/reopen and geometry interoperability. Heavy analysis must be cancellable and reject stale
+  results without blocking notebook input.
+
+Phase 11 exit condition: the 2D Graph workflow is complete on the unified construction model;
+functions and calculated outputs interoperate with geometry, remain editable and dependency-aware,
+and survive undo, restart and export. Statistics is explicitly outside this phase.
 
 ## Phase 11.1 planned delivery — advanced geometry and geometry completion
 
@@ -627,36 +620,45 @@ Phase 13 exit condition: a fresh installation opens in Vietnamese, every support
 fully translated, users can switch to English and back without losing state, and notebooks remain
 portable across machines using different display languages.
 
-## Phase 14 planned delivery — functions, CAS and statistics completion
+## Phase 14 planned delivery — CAS and statistics completion
 
-- Revisit every previously deferred or hidden function-analysis command. Complete robust option
-  forms, numerical/symbolic validation and object lifecycles for roots, extrema, intersections,
-  derivatives, integrals, inflection points, asymptotes, tangents, normal lines, domain/range and
-  numerical solving before exposing the command in the production UI.
-- Add a first-class variation table (bảng biến thiên) generated from a selected function and
-  configurable interval. It must represent domain breaks, derivative sign, critical points,
-  extrema, monotonic intervals, limits and asymptotic behaviour, and be inserted into the note as
-  an editable, scalable and exportable object rather than a static screenshot.
-- Complete value tables with selection of one or more functions, start/end range, step size,
-  precision and undefined-value handling. Generated tables remain linked to their source
-  functions and can be refreshed or detached for manual editing.
-- Make function expressions and every calculated result first-class objects in the object list,
-  with visibility, style, rename, delete, dependency, undo/redo and persistence consistent with
-  geometry. This work follows the unified-object foundation from Phase 11.
+Phase 14 replaces the exploratory Statistics workspace with a complete workflow and finishes CAS
+on top of the mathematical-object and command foundation delivered by Phase 11. Graph completion
+is not deferred here; it must already be complete before this phase begins.
+
 - Complete the CAS user experience around simplify, expand, factor, equation/system solving,
   substitution, exact/numeric evaluation, limits, derivatives, integrals, matrices and vectors.
   Add structured input forms, readable mathematical layout, copy/insert-to-note actions, timeout
   handling and explicit unsupported-result messages.
-- Complete statistics workflows for editable datasets, descriptive summaries, frequency tables,
-  histogram, box plot, scatter plot, regression, common distributions, confidence intervals and
-  hypothesis tests. Results and charts must be reusable notebook objects linked to their data.
-- Add mathematical regression tests against known answers, discontinuities, repeated roots,
-  singular matrices, invalid samples and locale changes; include persistence and PDF/image export
-  coverage for generated tables and analysis objects.
+- Replace free-form Statistics input with an editable dataset model and grid-based editor. Support
+  discrete and continuous variables, raw observations, frequency counts, relative frequencies,
+  grouped classes, missing/invalid cells and multiple named series without forcing users to encode
+  the dataset manually as comma-separated text.
+- Replace the prototype Statistics panel with a modern Data, Table, Chart and Summary workflow.
+  Changes receive a live preview, invalid rows remain visible with specific guidance, ordinary
+  corrections do not trigger modal-error loops and the layout remains usable with keyboard,
+  touch and narrow windows under the shared Phase 9 design system.
+- Complete descriptive summaries and frequency tables with value/class interval, class centre,
+  count, relative frequency, cumulative count, cumulative relative frequency and percentage.
+  Tables must remain linked to their dataset and support intentional detach/manual editing.
+- Complete statistically appropriate charts: bar/stick, unequal-width density histogram,
+  frequency polygon, cumulative curve, box plot and scatter plot. Chart availability must follow
+  the selected data model rather than offering mathematically invalid combinations.
+- Complete multi-series regression with configurable columns, supported regression families,
+  residuals, fit diagnostics and clear assumptions. Ordinary data-entry problems use row-level
+  guidance and live preview instead of repeated modal errors.
+- Complete common distributions, confidence intervals and hypothesis tests with structured
+  parameters, assumptions, exact/numerical results and explicit invalid-domain messages.
+- Make datasets, summaries, frequency tables, charts, regression outputs and CAS results reusable
+  notebook objects. They participate in selection, layering, dependency updates, undo/redo,
+  autosave, copy/paste and PDF/image export through the Phase 11 object model.
+- Add mathematical regression tests against known answers, singular matrices, invalid samples,
+  unequal class widths, invalid relative-frequency totals, regression datasets and locale changes;
+  include persistence and export coverage for every generated table and analysis object.
 
-Phase 14 exit condition: the retained Functions, CAS and Statistics commands have complete option
-flows, mathematically verified results and editable outputs; previously hidden analysis commands
-are restored only when they meet the same interaction and persistence quality as core geometry.
+Phase 14 exit condition: CAS and Statistics have complete guided option flows, mathematically
+verified results and editable linked outputs; the Phase 7 Statistics prototype has been fully
+migrated or replaced without losing existing notebook data.
 
 ## Phase 15 planned delivery — personalization
 
@@ -746,7 +748,7 @@ engine and not a substitute for unfinished mathematics features.
   page placement and styling must use the same services as direct UI actions.
 - Translate natural-language requests in Vietnamese and supported languages into an inspectable
   action plan. For example, “Thêm bảng biến thiên của hàm số y = x^2 + 2” resolves or creates the
-  function, invokes the Phase 14 variation-table tool and inserts the resulting editable object at
+  function, invokes the Phase 11 variation-table tool and inserts the resulting editable object at
   an appropriate location in the current note.
 - Show a preview for destructive, ambiguous or multi-step requests and require confirmation before
   applying them. Every applied AI operation is a normal undoable transaction and is recorded with
