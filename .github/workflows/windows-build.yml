@@ -24,14 +24,18 @@ jobs:
       - name: Expression parser smoke tests
         run: dotnet run --project tests/MathNote.SmokeTests -c Release --no-build
       - name: Publish self-contained Windows application
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: dotnet publish src/MathNote.Desktop/MathNote.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o artifacts/publish
       - name: Archive portable Windows build
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: Compress-Archive -Path artifacts/publish/* -DestinationPath artifacts/MathNote-win-x64.zip -Force
       - name: Install Inno Setup
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: choco install innosetup --no-progress -y
       - name: Build Windows installer
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
@@ -43,17 +47,21 @@ jobs:
             throw 'Inno Setup compilation failed.'
           }
       - name: Upload portable Windows build
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: MathNote-win-x64
           path: artifacts/MathNote-win-x64.zip
           if-no-files-found: error
+          retention-days: 3
       - name: Upload Windows setup
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: MathNote-Setup
           path: artifacts/installer/MathNote_Setup_*.exe
           if-no-files-found: error
+          retention-days: 3
       - name: Publish tagged GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
