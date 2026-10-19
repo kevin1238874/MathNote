@@ -1,0 +1,84 @@
+<Window x:Class="MathNote.Desktop.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MathNote updates" Width="560" Height="520" MinWidth="520" MinHeight="470"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
+        Background="{DynamicResource AppBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        AutomationProperties.AutomationId="UpdateWindow"
+        Loaded="Window_Loaded" Closed="Window_Closed">
+    <Window.Resources>
+        <Style x:Key="UpdateButton" TargetType="Button">
+            <Setter Property="Height" Value="40"/><Setter Property="MinWidth" Value="110"/>
+            <Setter Property="Padding" Value="18,0"/><Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}"/>
+        </Style>
+        <Style x:Key="UpdatePrimaryButton" TargetType="Button" BasedOn="{StaticResource UpdateButton}">
+            <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentTextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="26">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Updates" FontSize="27" FontWeight="SemiBold"/>
+            <TextBlock x:Name="VersionText" Margin="0,5,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+        </StackPanel>
+        <Border Grid.Row="1" Margin="0,20,0,14" Padding="16" CornerRadius="12"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Release channel" FontWeight="SemiBold"/>
+                        <TextBlock Text="Stable is recommended for everyday notes."
+                                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                    </StackPanel>
+                    <ComboBox x:Name="ChannelCombo" Grid.Column="1" Height="38" SelectedIndex="0">
+                        <ComboBoxItem Content="Stable" Tag="Stable"/>
+                        <ComboBoxItem Content="Prerelease" Tag="Prerelease"/>
+                    </ComboBox>
+                </Grid>
+                <ProgressBar x:Name="DownloadProgress" Height="7" Margin="0,17,0,0"
+                             Minimum="0" Maximum="100" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="2" Padding="18" CornerRadius="12"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock x:Name="StatusTitle" Text="Ready to check" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="StatusText" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <TextBlock x:Name="ReleaseNotesTitle" Text="Release notes" Margin="0,18,0,5"
+                               FontWeight="SemiBold" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ReleaseNotesText" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+        <Grid Grid.Row="3" Margin="0,18,0,0">
+            <Button Content="Close" IsCancel="True" Style="{StaticResource UpdateButton}" HorizontalAlignment="Left"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CancelOperationButton" Content="Cancel" Style="{StaticResource UpdateButton}"
+                        Click="CancelOperation_Click" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="UpdateCancelOperationButton"/>
+                <Button x:Name="CheckButton" Content="Check now" Style="{StaticResource UpdatePrimaryButton}"
+                        Click="Check_Click" AutomationProperties.AutomationId="UpdateCheckNowButton"/>
+                <Button x:Name="DownloadButton" Content="Download securely" Style="{StaticResource UpdatePrimaryButton}"
+                        Click="Download_Click" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="UpdateDownloadButton"/>
+                <Button x:Name="InstallButton" Content="Install update" Style="{StaticResource UpdatePrimaryButton}"
+                        Click="Install_Click" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="UpdateInstallButton"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

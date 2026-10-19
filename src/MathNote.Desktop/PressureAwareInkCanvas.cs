@@ -58,6 +58,7 @@ public sealed class PressureAwareInkCanvas : InkCanvas
     private long _lastWintabContactAt;
     private int _lastLegacyPressureBits = BitConverter.SingleToInt32Bits(0.5f);
     private long _lastLegacyPressureAt;
+    private readonly HashSet<int> _suppressedPalmDevices = [];
 
     public event EventHandler<NativePenPressureEventArgs>? NativePressureChanged;
     public event EventHandler<NativePenEraserEventArgs>? NativeEraserInput;
@@ -117,6 +118,7 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         _wintab = null;
         _source = null;
         _legacyStylusEraser = false;
+        _suppressedPalmDevices.Clear();
         FinishNativeStroke();
         EndDirectEraserInput();
     }
@@ -147,6 +149,14 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             NativeWindowsPen.WmPointerUp or NativeWindowsPen.WmPointerCaptureChanged))
             return IntPtr.Zero;
 
+        uint pointerId = NativeWindowsPen.PointerId(wParam);
+        if (message == NativeWindowsPen.WmPointerCaptureChanged)
+        {
+            if (_nativePointerId == pointerId) FinishNativeStroke();
+            return IntPtr.Zero;
+        }
+
+        if (!NativeWindowsPen.IsPenPointer(pointerId)) return IntPtr.Zero;
         if (!_pressureEnabled)
         {
             HandleWpfOnlyPointerEraser(message, wParam);
@@ -154,15 +164,8 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         }
 
         LastDirectPenInputAt = Environment.TickCount64;
-
-        uint pointerId = NativeWindowsPen.PointerId(wParam);
         if (_nativePointerId is uint activePointer && pointerId != activePointer)
             return IntPtr.Zero;
-        if (message == NativeWindowsPen.WmPointerCaptureChanged)
-        {
-            if (_nativePointerId == pointerId) FinishNativeStroke();
-            return IntPtr.Zero;
-        }
 
         try
         {
@@ -483,6 +486,42 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             EndDirectEraserInput();
     }
 
+    protected override void OnPreviewTouchDown(TouchEventArgs e)
+    {
+        // A palm is commonly promoted as touch while the pen is hovering or in
+        // contact. Suppress that contact near recent native pen packets without
+        // changing the pen/pressure pipeline or disabling ordinary touch input.
+        Rect contact = e.GetTouchPoint(this).Bounds;
+        bool probablePalm = contact.Width >= 24 || contact.Height >= 24;
+        if (probablePalm && Environment.TickCount64 - LastDirectPenInputAt <= 900)
+        {
+            _suppressedPalmDevices.Add(e.TouchDevice.Id);
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewTouchDown(e);
+    }
+
+    protected override void OnPreviewTouchMove(TouchEventArgs e)
+    {
+        if (_suppressedPalmDevices.Contains(e.TouchDevice.Id))
+        {
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewTouchMove(e);
+    }
+
+    protected override void OnPreviewTouchUp(TouchEventArgs e)
+    {
+        if (_suppressedPalmDevices.Remove(e.TouchDevice.Id))
+        {
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewTouchUp(e);
+    }
+
     private void BeginDirectEraserInput()
     {
         if (_directEraserActive) return;
@@ -559,7 +598,9 @@ public sealed class PressureAwareInkCanvas : InkCanvas
             firstLocation.Y,
             firstMappedPressure);
         var points = new StylusPointCollection { firstPoint };
-        _nativeStroke = new Stroke(points, DefaultDrawingAttributes.Clone());
+        DrawingAttributes attributes = DefaultDrawingAttributes.Clone();
+        ApplyNativeTilt(attributes, firstSample);
+        _nativeStroke = new Stroke(points, attributes);
         _nativeStroke.DrawingAttributes.IgnorePressure = !_pressureEnabled;
         _lastNativePoint = firstPoint;
         _lastNativeRawPressure = firstSample.Pressure;
@@ -575,6 +616,21 @@ public sealed class PressureAwareInkCanvas : InkCanvas
 
         for (int index = firstContactIndex + 1; index < samples.Count; index++)
             AppendNativeSamples([samples[index]], beginsStroke: false, endsStroke: false);
+    }
+
+    private static void ApplyNativeTilt(DrawingAttributes attributes, NativePenSample sample)
+    {
+        double magnitude = System.Math.Clamp(
+            System.Math.Sqrt(sample.TiltX * sample.TiltX + sample.TiltY * sample.TiltY) / 90d, 0, 1);
+        if (magnitude < 0.12) return;
+
+        // Keep pressure mapping untouched; tilt only changes the physical nib
+        // shape slightly, which avoids pressure regressions on non-tilt pens.
+        attributes.StylusTip = StylusTip.Ellipse;
+        attributes.Height = System.Math.Max(0.5, attributes.Height * (1 - 0.18 * magnitude));
+        var transform = System.Windows.Media.Matrix.Identity;
+        transform.Rotate(System.Math.Atan2(sample.TiltY, sample.TiltX) * 180 / System.Math.PI);
+        attributes.StylusTipTransform = transform;
     }
 
     private void AppendNativeSamples(

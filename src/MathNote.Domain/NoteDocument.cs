@@ -1,7 +1,19 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace MathNote.Domain;
+
+public static class DocumentSchema
+{
+    public const int CurrentVersion = 1;
+}
 
 public sealed class NoteDocument
 {
+    /// <summary>Package manifest schema. Zero represents notebooks created before explicit versioning.</summary>
+    public int DocumentSchemaVersion { get; set; } = DocumentSchema.CurrentVersion;
+    /// <summary>Monotonic logical-edit revision used to reject stale background work and saves.</summary>
+    public long Revision { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Title { get; set; } = "Untitled note";
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
@@ -26,6 +38,37 @@ public sealed class NoteDocument
     public List<GeometryGroup> Groups { get; set; } = new();
     public List<TextWidget> TextWidgets { get; set; } = new();
     public List<ImageWidget> ImageWidgets { get; set; } = new();
+
+    /// <summary>Unknown top-level manifest members survive a load/save round trip.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    public NoteDocument Copy() => new()
+    {
+        DocumentSchemaVersion = DocumentSchemaVersion,
+        Revision = Revision,
+        Id = Id,
+        Title = Title,
+        CreatedUtc = CreatedUtc,
+        UpdatedUtc = UpdatedUtc,
+        LayoutVersion = LayoutVersion,
+        PageCount = PageCount,
+        PaperStyleVersion = PaperStyleVersion,
+        PaperStyle = PaperStyle,
+        ShowGrid = ShowGrid,
+        PageLayoutVersion = PageLayoutVersion,
+        Pages = (Pages ?? []).Select(value => value.Copy()).ToList(),
+        Points = (Points ?? []).Select(value => value.Copy()).ToList(),
+        Geometry = (Geometry ?? []).Select(value => value.Copy()).ToList(),
+        Graphs = (Graphs ?? []).Select(value => value.Copy()).ToList(),
+        ThreeDWorkspaces = (ThreeDWorkspaces ?? []).Select(value => value.Copy()).ToList(),
+        StatisticsWorkspaces = (StatisticsWorkspaces ?? []).Select(value => value.Copy()).ToList(),
+        CasCells = (CasCells ?? []).Select(value => value.Copy()).ToList(),
+        Groups = (Groups ?? []).Select(value => value.Copy()).ToList(),
+        TextWidgets = (TextWidgets ?? []).Select(value => value.Copy()).ToList(),
+        ImageWidgets = (ImageWidgets ?? []).Select(value => value.Copy()).ToList(),
+        ExtensionData = ExtensionData?.ToDictionary(pair => pair.Key, pair => pair.Value.Clone())
+    };
 }
 
 /// <summary>An editable rich-text annotation positioned in notebook coordinates.</summary>
@@ -175,6 +218,10 @@ public sealed class ImageWidget
     public double CropTop { get; set; }
     public double CropRight { get; set; }
     public double CropBottom { get; set; }
+    /// <summary>Clockwise, non-destructive rotation applied when rendering the source image.</summary>
+    public double RotationDegrees { get; set; }
+    /// <summary>When enabled, corner resizing preserves the visible image aspect ratio.</summary>
+    public bool LockAspectRatio { get; set; } = true;
     public double Opacity { get; set; } = 1;
     public bool IsVisible { get; set; } = true;
     public bool IsLocked { get; set; }
@@ -185,6 +232,7 @@ public sealed class ImageWidget
         X = X, Y = Y, Width = Width, Height = Height,
         CropLeft = CropLeft, CropTop = CropTop,
         CropRight = CropRight, CropBottom = CropBottom,
+        RotationDegrees = RotationDegrees, LockAspectRatio = LockAspectRatio,
         Opacity = Opacity, IsVisible = IsVisible, IsLocked = IsLocked
     };
 }

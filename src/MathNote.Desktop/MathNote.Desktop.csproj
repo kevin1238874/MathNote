@@ -6,9 +6,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MathNote</AssemblyName>
-    <Version>0.8.4</Version>
-    <AssemblyVersion>0.8.4.0</AssemblyVersion>
-    <FileVersion>0.8.4.0</FileVersion>
     <Product>MathNote Dynamic Mathematics Notebook</Product>
     <Authors>MathNote contributors</Authors>
     <Description>Offline ink, dynamic geometry, graphing, CAS, 3D, and statistics notebook for Windows.</Description>
@@ -22,6 +19,7 @@
     <ProjectReference Include="../MathNote.Math/MathNote.Math.csproj" />
     <ProjectReference Include="../MathNote.Infrastructure/MathNote.Infrastructure.csproj" />
     <ProjectReference Include="../MathNote.Pdf/MathNote.Pdf.csproj" />
+    <ProjectReference Include="../MathNote.Update/MathNote.Update.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\Icons\App\mathnote.ico" />

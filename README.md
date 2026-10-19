@@ -11,7 +11,7 @@ A **Windows-first, offline, continuous math notebook**. Open the app directly in
 - Starts directly on **page 1** of the most recent notebook, or creates a notebook on first launch.
 - White A4-proportioned paper on a soft gray workspace, one continuous vertical scroll.
 - Scroll near the bottom of the current last page to append a new blank page automatically.
-- Supports up to **80 pages per notebook** (initial implementation).
+- Supports up to **500 pages per notebook**, with Phase 8 viewport virtualization for long notes.
 - Ink pen, highlighter, whole-stroke ink eraser and ink selection. Undo/redo, zoom.
 - Modern resizable Windows shell with minimize, maximize/restore, close and guarded autosave.
 - `Ctrl+S` or autosave every 20 seconds after changes.
@@ -149,7 +149,9 @@ There is no backend, account or CDN. Export a `.mathnote` file to back up or mov
 | `MathNote.Pdf` | Native offline PDF import and mixed-size paginated PDF export |
 | `MathNote.Desktop` | WPF notebook and dynamic figure interactions |
 
-Read [Notebook interaction guide](docs/NOTEBOOK_V2.md) and [architecture](docs/ARCHITECTURE.md).
+Read [Notebook interaction guide](docs/NOTEBOOK_V2.md), [core architecture](docs/ARCHITECTURE.md),
+[Phase 9+ implementation blueprint](docs/ARCHITECTURE_PHASE_9_PLUS.md), and
+[Phase 8 validation](docs/PHASE_8_VALIDATION.md) / [Phase 9 validation](docs/PHASE_9_VALIDATION.md).
 
 ## Known limitations
 

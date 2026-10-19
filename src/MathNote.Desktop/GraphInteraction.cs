@@ -142,7 +142,7 @@ public partial class MainWindow
         grid.Children.Add(visible);
         var name = new TextBlock
         {
-            Text = DisplayFunctionName(expression.Name), FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#334155"),
+            Text = DisplayFunctionName(expression.Name), FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush"),
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0)
         };
         Grid.SetColumn(name, 1); grid.Children.Add(name);
@@ -158,13 +158,13 @@ public partial class MainWindow
         var input = new TextBox
         {
             Text = resolved, Height = 34, VerticalContentAlignment = VerticalAlignment.Center,
-            IsReadOnly = generated, Background = generated ? BrushOf("#F8FAFC") : Brushes.White,
+            IsReadOnly = generated, Background = generated ? UiBrush("SurfaceMutedBrush") : UiBrush("SurfaceElevatedBrush"),
             ToolTip = generated ? "This formula follows its source function." : null
         };
         var preview = new TextBlock
         {
             Text = linkError ?? (generated ? TransformRelationship(graph, expression) : $"{DisplayFunctionName(expression.Name)}: y = {DisplayGraphExpression(expression.Expression)}"),
-            FontSize = 11, Foreground = BrushOf(linkError is null ? "#64748B" : "#B42318"), Margin = new Thickness(3, 3, 2, 1),
+            FontSize = 11, Foreground = linkError is null ? UiBrush("TextSecondaryBrush") : UiBrush("DangerBrush"), Margin = new Thickness(3, 3, 2, 1),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         expressionPanel.Children.Add(input); expressionPanel.Children.Add(preview);
@@ -178,7 +178,7 @@ public partial class MainWindow
             try
             {
                 var compiled = ValidateGraphExpression(value);
-                input.BorderBrush = BrushOf("#D8DEE8");
+                input.SetResourceReference(Control.BorderBrushProperty, "SurfaceBorderBrush");
                 if (expression.Expression == value) return;
                 expression.Expression = value;
                 preview.Text = $"{DisplayFunctionName(expression.Name)}: y = {DisplayGraphExpression(value)}";
@@ -187,14 +187,14 @@ public partial class MainWindow
             }
             catch (FormatException ex)
             {
-                input.BorderBrush = BrushOf("#DC2626");
+                input.SetResourceReference(Control.BorderBrushProperty, "DangerBrush");
                 GraphAnalysisText.Text = ex.Message;
             }
         }
         var color = new Button
         {
             Width = 28, Height = 28, Margin = new Thickness(5, 3, 2, 3),
-            Background = BrushOf(expression.Color), BorderBrush = BrushOf("#CBD5E1"),
+            Background = BrushOf(expression.Color), BorderBrush = UiBrush("SurfaceBorderStrongBrush"),
             ToolTip = "Change colour"
         };
         color.Click += (_, _) => OpenGraphColorMenu(color, expression);
@@ -203,7 +203,7 @@ public partial class MainWindow
         {
             Content = "×", Width = 30, Height = 30, Margin = new Thickness(3),
             Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            Foreground = BrushOf("#B42318"), Cursor = Cursors.Hand
+            Foreground = UiBrush("DangerBrush"), Cursor = Cursors.Hand
         };
         delete.Click += (_, _) =>
         {
@@ -221,7 +221,7 @@ public partial class MainWindow
         Grid.SetColumn(delete, 4); grid.Children.Add(delete);
         return new Border
         {
-            Background = Brushes.White, BorderBrush = BrushOf("#E2E8F0"), BorderThickness = new Thickness(1),
+            Background = UiBrush("SurfaceElevatedBrush"), BorderBrush = UiBrush("SurfaceBorderBrush"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9), Padding = new Thickness(4), Margin = new Thickness(0, 2, 0, 2), Child = grid
         };
     }
@@ -259,7 +259,7 @@ public partial class MainWindow
             _dirty = true; RenderNotebook();
         };
         control.AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) => RecordChange()));
-        var delete = new Button { Content = "×", Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = BrushOf("#B42318") };
+        var delete = new Button { Content = "×", Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = UiBrush("DangerBrush") };
         delete.Click += (_, _) => { graph.Sliders.Remove(slider); RecordChange(); RefreshGraphEditor(); RenderNotebook(); };
         Grid.SetColumn(delete, 3); panel.Children.Add(delete);
         return panel;
@@ -703,29 +703,29 @@ public partial class MainWindow
         root.Children.Add(new TextBlock
         {
             Text = "Transform a function", FontSize = 22, FontWeight = FontWeights.SemiBold,
-            Foreground = BrushOf("#0F172A")
+            Foreground = UiBrush("TextPrimaryBrush")
         });
         root.Children.Add(new TextBlock
         {
             Text = "Create a linked function. It will update automatically when either source changes.",
-            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 14)
+            Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 14)
         });
         var formulaCard = new Border
         {
-            Background = BrushOf("#EEF2FF"), BorderBrush = BrushOf("#C7D2FE"), BorderThickness = new Thickness(1),
+            Background = UiBrush("AccentSoftBrush"), BorderBrush = UiBrush("AccentBorderBrush"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 11, 14, 11), Margin = new Thickness(0, 0, 0, 14)
         };
         var formulaHelp = new TextBlock
         {
             Text = "g(x) = a · f((x − h) / b) + k\nMove by (h, k), then scale by b horizontally and a vertically. Negative scales reflect the graph.",
-            Foreground = BrushOf("#3730A3"), TextWrapping = TextWrapping.Wrap, LineHeight = 20
+            Foreground = UiBrush("TextPrimaryBrush"), TextWrapping = TextWrapping.Wrap, LineHeight = 20
         };
         formulaCard.Child = formulaHelp; root.Children.Add(formulaCard);
 
         TextBlock Label(string text) => new()
         {
             Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold,
-            Foreground = BrushOf("#475569"), Margin = new Thickness(0, 6, 0, 4)
+            Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 6, 0, 4)
         };
         var nameBox = new TextBox { Text = NextGraphExpressionName(graph), Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
         root.Children.Add(Label("New function name")); root.Children.Add(nameBox);
@@ -758,17 +758,17 @@ public partial class MainWindow
             panel.Children.Add(Label(fields[index].Label));
             var box = new TextBox { Text = fields[index].Value, Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
             boxes.Add(box); panel.Children.Add(box);
-            panel.Children.Add(new TextBlock { Text = fields[index].Help, FontSize = 10.5, Foreground = BrushOf("#64748B"), Margin = new Thickness(2, 3, 0, 0) });
+            panel.Children.Add(new TextBlock { Text = fields[index].Help, FontSize = 10.5, Foreground = UiBrush("TextMutedBrush"), Margin = new Thickness(2, 3, 0, 0) });
             Grid.SetColumn(panel, index % 2); Grid.SetRow(panel, index / 2); affine.Children.Add(panel);
         }
         root.Children.Add(affine);
         var preview = new TextBlock
         {
-            Background = BrushOf("#F8FAFC"), Foreground = BrushOf("#0F172A"), Padding = new Thickness(12),
+            Background = UiBrush("SurfaceMutedBrush"), Foreground = UiBrush("TextPrimaryBrush"), Padding = new Thickness(12),
             Margin = new Thickness(0, 8, 0, 5), TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono")
         };
         root.Children.Add(preview);
-        var error = new TextBlock { Foreground = BrushOf("#B42318"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
+        var error = new TextBlock { Foreground = UiBrush("DangerBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
         root.Children.Add(error);
         var create = new Button { Content = "Create linked function", MinWidth = 150, Height = 38, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
         var cancel = new Button { Content = "Cancel", Width = 92, Height = 38, IsCancel = true };
@@ -778,7 +778,7 @@ public partial class MainWindow
         {
             Owner = this, Title = "Transform function", Width = 540, Height = 700,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            Background = BrushOf("#F8FAFC"), Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            Background = UiBrush("AppBackgroundBrush"), Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
         };
 
         GraphTransformKind CurrentMode() => (mode.SelectedItem as ComboBoxItem)?.Tag is GraphTransformKind value ? value : GraphTransformKind.Affine;
@@ -862,13 +862,13 @@ public partial class MainWindow
         root.Children.Add(new TextBlock
         {
             Text = title, FontSize = 21, FontWeight = FontWeights.SemiBold,
-            Foreground = BrushOf("#0F172A"), Margin = new Thickness(0, 0, 0, 3)
+            Foreground = UiBrush("TextPrimaryBrush"), Margin = new Thickness(0, 0, 0, 3)
         });
         root.Children.Add(new TextBlock
         {
             Text = pair ? "Choose two functions to compare." : multiple
                 ? "Choose one or more functions." : "Choose the source function.",
-            Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 0, 0, 14)
+            Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 0, 0, 14)
         });
 
         ComboBox? first = null, second = null;
@@ -914,7 +914,7 @@ public partial class MainWindow
             };
             inputs[field.Key] = input; root.Children.Add(input);
         }
-        var error = new TextBlock { Foreground = BrushOf("#B42318"), Margin = new Thickness(0, 4, 0, 4), TextWrapping = TextWrapping.Wrap };
+        var error = new TextBlock { Foreground = UiBrush("DangerBrush"), Margin = new Thickness(0, 4, 0, 4), TextWrapping = TextWrapping.Wrap };
         root.Children.Add(error);
         var ok = new Button { Content = "Apply", Width = 94, Height = 36, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
         var cancel = new Button { Content = "Cancel", Width = 94, Height = 36, IsCancel = true };
@@ -925,7 +925,7 @@ public partial class MainWindow
             Owner = this, Title = title, Width = 470,
             Height = System.Math.Min(650, 255 + fields.Length * 58 + (multiple ? 80 : pair ? 100 : 55)),
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            Background = BrushOf("#F8FAFC"), Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            Background = UiBrush("AppBackgroundBrush"), Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
         };
         IReadOnlyDictionary<string, double>? values = null;
         ok.Click += (_, _) =>
@@ -959,10 +959,10 @@ public partial class MainWindow
         return dialog.ShowDialog() == true && values is not null
             ? new GraphToolRequest(selected.ToList(), values) : null;
 
-        static TextBlock FieldLabel(string text) => new()
+        TextBlock FieldLabel(string text) => new()
         {
             Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold,
-            Foreground = BrushOf("#475569"), Margin = new Thickness(0, 5, 0, 0)
+            Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 5, 0, 0)
         };
     }
 
@@ -1108,7 +1108,7 @@ public partial class MainWindow
         var end = RangeInput(existing?.RangeEnd ?? "+∞");
         var error = new TextBlock
         {
-            Foreground = BrushOf("#B42318"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            Foreground = UiBrush("DangerBrush"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
             MinHeight = 18, Margin = new Thickness(0, 10, 0, 0)
         };
 
@@ -1120,12 +1120,12 @@ public partial class MainWindow
         heading.Children.Add(new TextBlock
         {
             Text = existing is null ? "Create variation table" : "Edit variation table",
-            FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
+            FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush")
         });
         heading.Children.Add(new TextBlock
         {
             Text = "Build a sign-and-variation table with domain breaks and one-sided limits.",
-            FontSize = 12.5, Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            FontSize = 12.5, Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 17)
         });
         Grid.SetRow(heading, 0); root.Children.Add(heading);
@@ -1164,7 +1164,7 @@ public partial class MainWindow
         Grid.SetColumn(start, 0); rangeGrid.Children.Add(start);
         var arrow = new TextBlock
         {
-            Text = "→", FontSize = 18, Foreground = BrushOf("#64748B"),
+            Text = "→", FontSize = 18, Foreground = UiBrush("TextSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(arrow, 1); rangeGrid.Children.Add(arrow);
@@ -1173,7 +1173,7 @@ public partial class MainWindow
         rangeStack.Children.Add(new TextBlock
         {
             Text = "Use −∞ / +∞ for an unbounded side, or enter finite numbers to focus the analysis.",
-            Foreground = BrushOf("#64748B"), FontSize = 11.5, Margin = new Thickness(0, 7, 0, 0)
+            Foreground = UiBrush("TextMutedBrush"), FontSize = 11.5, Margin = new Thickness(0, 7, 0, 0)
         });
         rangeCard.Child = rangeStack;
         Grid.SetRow(rangeCard, 2); root.Children.Add(rangeCard);
@@ -1181,11 +1181,11 @@ public partial class MainWindow
         var detection = new Border
         {
             Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(13, 11, 13, 11),
-            Background = BrushOf("#EEF2FF"), CornerRadius = new CornerRadius(10),
+            Background = UiBrush("AccentSoftBrush"), CornerRadius = new CornerRadius(10),
             Child = new TextBlock
             {
                 Text = "Automatic analysis  •  stationary points  •  undefined domain  •  removable holes  •  one-sided limits",
-                Foreground = BrushOf("#4338CA"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap
+                Foreground = UiBrush("TextPrimaryBrush"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap
             }
         };
         Grid.SetRow(detection, 3); root.Children.Add(detection);
@@ -1204,7 +1204,7 @@ public partial class MainWindow
         {
             Content = existing is null ? "Create table" : "Update table", Width = 118, Height = 38,
             IsDefault = true, Margin = new Thickness(8, 0, 0, 0),
-            Background = BrushOf("#4F46E5"), Foreground = Brushes.White, BorderThickness = new Thickness(0)
+            Background = UiBrush("AccentPrimaryBrush"), Foreground = UiBrush("OnAccentTextBrush"), BorderThickness = new Thickness(0)
         };
         buttons.Children.Add(cancel); buttons.Children.Add(apply);
         Grid.SetRow(buttons, 1); footer.Children.Add(buttons);
@@ -1215,7 +1215,7 @@ public partial class MainWindow
             Owner = this, Title = existing is null ? "Create variation table" : "Edit variation table",
             Width = 590, Height = 515, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = BrushOf("#F8FAFC"), Content = root
+            Background = UiBrush("AppBackgroundBrush"), Content = root
         };
         VariationTableRequest? result = null;
         apply.Click += (_, _) =>
@@ -1234,20 +1234,20 @@ public partial class MainWindow
         start.Focus();
         return dialog.ShowDialog() == true ? result : null;
 
-        static TextBox RangeInput(string value) => new()
+        TextBox RangeInput(string value) => new()
         {
             Text = value, Height = 40, FontSize = 15, Padding = new Thickness(11, 0, 11, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225))
+            BorderBrush = UiBrush("SurfaceBorderStrongBrush")
         };
-        static TextBlock FieldCaption(string text) => new()
+        TextBlock FieldCaption(string text) => new()
         {
             Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)), Margin = new Thickness(0, 0, 0, 5)
+            Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 0, 0, 5)
         };
-        static Border Card() => new()
+        Border Card() => new()
         {
-            Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+            Background = UiBrush("SurfaceElevatedBrush"), BorderBrush = UiBrush("SurfaceBorderBrush"),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(14)
         };
         static Button SmallButton(string label) => new()
@@ -1397,11 +1397,11 @@ public partial class MainWindow
         var icon = new Border
         {
             Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
-            Background = BrushOf("#FEF3C7"), VerticalAlignment = VerticalAlignment.Top,
+            Background = UiBrush("SurfaceMutedBrush"), VerticalAlignment = VerticalAlignment.Top,
             Child = new TextBlock
             {
                 Text = "!", FontSize = 24, FontWeight = FontWeights.Bold,
-                Foreground = BrushOf("#B45309"), HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = UiBrush("WarningBrush"), HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }
         };
@@ -1409,17 +1409,17 @@ public partial class MainWindow
         copy.Children.Add(new TextBlock
         {
             Text = editing ? "Could not update the variation table" : "Could not create the variation table",
-            FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
+            FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush")
         });
         copy.Children.Add(new TextBlock
         {
-            Text = message, FontSize = 13, Foreground = BrushOf("#475569"),
+            Text = message, FontSize = 13, Foreground = UiBrush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 7, 0, 0), MaxWidth = 390
         });
         copy.Children.Add(new TextBlock
         {
             Text = "No object was added to the note. Adjust the function or choose a smaller study range, then try again.",
-            FontSize = 12, Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            FontSize = 12, Foreground = UiBrush("TextMutedBrush"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 9, 0, 0), MaxWidth = 390
         });
         var content = new Grid { Margin = new Thickness(22) };
@@ -1433,7 +1433,7 @@ public partial class MainWindow
         {
             Content = "OK", Width = 96, Height = 38, IsDefault = true, IsCancel = true,
             Margin = new Thickness(0, 20, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
-            Background = BrushOf("#4F46E5"), Foreground = Brushes.White, BorderThickness = new Thickness(0)
+            Background = UiBrush("AccentPrimaryBrush"), Foreground = UiBrush("OnAccentTextBrush"), BorderThickness = new Thickness(0)
         };
         Grid.SetColumn(close, 0); Grid.SetColumnSpan(close, 2); Grid.SetRow(close, 1); content.Children.Add(close);
         var dialog = new Window
@@ -1442,7 +1442,7 @@ public partial class MainWindow
             Width = 520, SizeToContent = SizeToContent.Height, MinHeight = 220,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
-            Background = BrushOf("#F8FAFC"), Content = content
+            Background = UiBrush("AppBackgroundBrush"), Content = content
         };
         close.Click += (_, _) => dialog.DialogResult = true;
         dialog.ShowDialog();
@@ -1728,7 +1728,7 @@ public partial class MainWindow
     private void RenderGraphWidgets()
     {
         if (_document is null) return;
-        foreach (var graph in _document.Graphs.Where(value => value.IsVisible))
+        foreach (var graph in _document.Graphs.Where(value => value.IsVisible && IsMaterialized(value.Y, value.Height)))
             AddCanvasChild(CreateGraphVisual(graph, graph.Id == _selectedGraphId), graph.X, graph.Y);
     }
 
@@ -2269,14 +2269,17 @@ public partial class MainWindow
     {
         _selectedGraphId = graph.Id;
         var menu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint, PlacementTarget = Board };
-        menu.Items.Add(MenuAction($"Graph: {graph.Name}", () => { }));
-        menu.Items.Add(MenuAction("✎  Edit graph", () => OpenGraphEditor(graph)));
-        menu.Items.Add(MenuAction(graph.IsLocked ? "○  Unlock" : "●  Lock", () =>
-        { graph.IsLocked = !graph.IsLocked; RecordChange(); RenderNotebook(); }));
-        menu.Items.Add(MenuAction("⇧  Export PNG", () => ExportGraph_Click(this, new RoutedEventArgs())));
-        menu.Items.Add(MenuAction("SVG  Export vector", () => ExportGraphSvg_Click(this, new RoutedEventArgs())));
+        menu.Items.Add(MenuHeader($"Graph — {graph.Name}"));
         menu.Items.Add(new Separator());
-        menu.Items.Add(MenuAction("×  Delete", () => DeleteSelectedGraph()));
+        menu.Items.Add(MenuAction($"Edit graph “{graph.Name}”…", () => OpenGraphEditor(graph)));
+        menu.Items.Add(MenuToggle("Show Object", graph.IsVisible, () =>
+        { graph.IsVisible = !graph.IsVisible; RecordChange(); RenderNotebook(); }));
+        menu.Items.Add(MenuToggle("Lock Object", graph.IsLocked, () =>
+        { graph.IsLocked = !graph.IsLocked; RecordChange(); RenderNotebook(); }));
+        menu.Items.Add(MenuAction($"Export “{graph.Name}” as PNG…", () => ExportGraph_Click(this, new RoutedEventArgs())));
+        menu.Items.Add(MenuAction($"Export “{graph.Name}” as SVG…", () => ExportGraphSvg_Click(this, new RoutedEventArgs())));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MenuAction($"Delete graph “{graph.Name}”", () => DeleteSelectedGraph()));
         menu.IsOpen = true;
     }
 }

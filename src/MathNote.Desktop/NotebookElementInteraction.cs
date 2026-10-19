@@ -34,7 +34,7 @@ public partial class MainWindow
     private void RenderNotebookElements()
     {
         if (_document is null) return;
-        foreach (var widget in _document.ImageWidgets)
+        foreach (var widget in _document.ImageWidgets.Where(value => IsMaterialized(value.Y, value.Height)))
         {
             bool ghosted = !widget.IsVisible;
             if (ghosted && _tool != ToolMode.ShowHideObject) continue;
@@ -49,7 +49,8 @@ public partial class MainWindow
                     widget.CropLeft,
                     widget.CropTop,
                     System.Math.Max(0.01, 1 - widget.CropLeft - widget.CropRight),
-                    System.Math.Max(0.01, 1 - widget.CropTop - widget.CropBottom))
+                    System.Math.Max(0.01, 1 - widget.CropTop - widget.CropBottom)),
+                RelativeTransform = new RotateTransform(widget.RotationDegrees, 0.5, 0.5)
             };
             AddCanvasChild(new Border
             {
@@ -66,7 +67,7 @@ public partial class MainWindow
             if (_selectedImageWidgetId == widget.Id && !widget.IsLocked)
                 RenderImageResizeHandles(widget);
         }
-        foreach (var widget in _document.TextWidgets)
+        foreach (var widget in _document.TextWidgets.Where(value => IsMaterialized(value.Y, value.Height)))
         {
             bool ghosted = !widget.IsVisible;
             if (ghosted && _tool != ToolMode.ShowHideObject) continue;
@@ -435,6 +436,22 @@ public partial class MainWindow
         }
 
         if (!IsCornerHandle(_imageResizeHandle)) return;
+        if (!image.LockAspectRatio)
+        {
+            bool left = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.BottomLeft;
+            bool top = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.TopRight;
+            double newWidth = System.Math.Clamp(
+                _elementStartWidth + (left ? -delta.X : delta.X), minimumSize,
+                left ? startRight : PageWidth - _elementStartX);
+            double newHeight = System.Math.Clamp(
+                _elementStartHeight + (top ? -delta.Y : delta.Y), minimumSize,
+                top ? startBottom - pageTop : pageBottom - _elementStartY);
+            image.Width = newWidth;
+            image.Height = newHeight;
+            image.X = left ? startRight - newWidth : _elementStartX;
+            image.Y = top ? startBottom - newHeight : _elementStartY;
+            return;
+        }
         double horizontalDirection = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.BottomLeft ? -1 : 1;
         double verticalDirection = _imageResizeHandle is ImageResizeHandle.TopLeft or ImageResizeHandle.TopRight ? -1 : 1;
         double denominator = _elementStartWidth * _elementStartWidth + _elementStartHeight * _elementStartHeight;
@@ -478,29 +495,81 @@ public partial class MainWindow
         ClearGeometrySelection();
         _selectedTextWidgetId = text?.Id;
         _selectedImageWidgetId = image?.Id;
-        var menu = new ContextMenu();
+        string kind = image is not null ? "image" : text!.Kind switch
+        {
+            TextWidgetKind.Equation => "equation",
+            TextWidgetKind.ValueTable => "value table",
+            TextWidgetKind.VariationTable => "variation table",
+            _ => "text box"
+        };
+        string name = text?.Name ?? image!.Name;
+        string target = $"{kind} “{name}”";
+        var menu = new ContextMenu
+        {
+            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
+            PlacementTarget = Board
+        };
+        menu.Items.Add(MenuHeader($"{char.ToUpperInvariant(kind[0])}{kind[1..]} — {name}"));
+        menu.Items.Add(new Separator());
         if (text is not null)
         {
             string editLabel = text.Kind switch
             {
-                TextWidgetKind.Equation => "Edit equation…",
-                TextWidgetKind.VariationTable => "Edit variation range…",
-                _ => "Edit text…"
+                TextWidgetKind.Equation => $"Edit equation “{name}”…",
+                TextWidgetKind.VariationTable => $"Edit variation range for “{name}”…",
+                _ => $"Edit {target}…"
             };
             menu.Items.Add(MenuAction(editLabel, () => EditTextWidget(text)));
         }
+        else
+        {
+            menu.Items.Add(MenuAction($"Rotate {target} 90°", () =>
+            {
+                RotateImageQuarterTurn(image!);
+                RecordChange(); RenderNotebook();
+            }));
+            menu.Items.Add(MenuAction($"Reset crop for {target}", () =>
+            {
+                image!.CropLeft = image.CropTop = image.CropRight = image.CropBottom = 0;
+                RecordChange(); RenderNotebook();
+            }));
+            menu.Items.Add(MenuToggle("Lock Aspect Ratio", image!.LockAspectRatio, () =>
+            {
+                image.LockAspectRatio = !image.LockAspectRatio;
+                RecordChange(); RenderNotebook();
+            }));
+        }
+        bool visible = text?.IsVisible ?? image!.IsVisible;
         bool locked = text?.IsLocked ?? image!.IsLocked;
-        menu.Items.Add(MenuAction(locked ? "Unlock" : "Lock", () =>
+        menu.Items.Add(MenuToggle("Show Object", visible, () =>
+        {
+            if (text is not null) text.IsVisible = !text.IsVisible; else image!.IsVisible = !image.IsVisible;
+            RecordChange(); RenderNotebook();
+        }));
+        menu.Items.Add(MenuToggle("Lock Object", locked, () =>
         {
             if (text is not null) text.IsLocked = !text.IsLocked; else image!.IsLocked = !image.IsLocked;
             RecordChange(); RenderNotebook();
         }));
-        menu.Items.Add(MenuAction("Duplicate", DuplicateSelectedNotebookElement));
+        menu.Items.Add(MenuAction($"Rename {target}…", () => RenameSelectedNotebookElement(text, image)));
+        menu.Items.Add(MenuAction($"Duplicate {target}", DuplicateSelectedNotebookElement));
         menu.Items.Add(new Separator());
-        menu.Items.Add(MenuAction("Delete", () => { DeleteSelectedNotebookElement(); }));
+        menu.Items.Add(MenuAction($"Delete {target}", () => DeleteSelectedNotebookElement()));
         menu.IsOpen = true;
         RenderNotebook();
         return true;
+    }
+
+    private void RenameSelectedNotebookElement(TextWidget? text, ImageWidget? image)
+    {
+        string current = text?.Name ?? image?.Name ?? "Object";
+        string? name = PromptForName(current);
+        if (name is null) return;
+        if (text is not null) text.Name = name;
+        else if (image is not null) image.Name = name;
+        else return;
+        RecordChange();
+        RenderNotebook();
     }
 
     private void CreateTextWidgetAt(Point location)
@@ -554,7 +623,7 @@ public partial class MainWindow
         {
             Owner = this, Title = creating ? "Insert text" : "Edit text",
             Width = 510, Height = 330, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.CanResizeWithGrip, Background = Brushes.White
+            ResizeMode = ResizeMode.CanResizeWithGrip, Background = UiBrush("AppBackgroundBrush")
         };
         ok.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(editor.Text)) dialog.DialogResult = true; };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };

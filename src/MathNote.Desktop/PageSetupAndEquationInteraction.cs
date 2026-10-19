@@ -66,7 +66,7 @@ public partial class MainWindow
         scope.Items.Add("All pages");
         var helper = new TextBlock
         {
-            Foreground = BrushOf("#64748B"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            Foreground = UiBrush("TextSecondaryBrush"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0),
             Text = current.HasPdfBackground
                 ? "The imported PDF remains the page background and will scale to the new page proportions."
@@ -74,7 +74,7 @@ public partial class MainWindow
         };
         var error = new TextBlock
         {
-            Foreground = BrushOf("#B42318"), Margin = new Thickness(0, 8, 0, 0),
+            Foreground = UiBrush("DangerBrush"), Margin = new Thickness(0, 8, 0, 0),
             TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
         };
         void RefreshCustomFields()
@@ -104,13 +104,13 @@ public partial class MainWindow
         var apply = new Button
         {
             Content = "Apply layout", Width = 118, Height = 38, IsDefault = true,
-            Margin = new Thickness(8, 0, 0, 0), Background = BrushOf("#4F46E5"), Foreground = Brushes.White
+            Margin = new Thickness(8, 0, 0, 0), Background = UiBrush("AccentPrimaryBrush"), Foreground = UiBrush("OnAccentTextBrush")
         };
         var dialog = new Window
         {
             Owner = this, Title = "Page size and layout", Width = 520, Height = 650,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize, Background = BrushOf("#F8FAFC")
+            ResizeMode = ResizeMode.NoResize, Background = UiBrush("AppBackgroundBrush")
         };
         (PaperSizeKind Kind, double WidthPoints, double HeightPoints, PaperStyle Style, int Scope)? result = null;
         apply.Click += (_, _) =>
@@ -139,11 +139,11 @@ public partial class MainWindow
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel); buttons.Children.Add(apply);
         var root = new StackPanel { Margin = new Thickness(24) };
-        root.Children.Add(new TextBlock { Text = "Page size and layout", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A") });
+        root.Children.Add(new TextBlock { Text = "Page size and layout", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush") });
         root.Children.Add(new TextBlock
         {
             Text = "Choose a familiar paper size or enter an exact size for worksheets, handouts and imported material.",
-            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 18)
+            Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 18)
         });
         root.Children.Add(LabelledField("Paper size", size));
         root.Children.Add(customGrid);
@@ -261,7 +261,12 @@ public partial class MainWindow
                 (image.X, image.Y, image.Width, image.Height) = TransformWidget(
                     image.X, image.Y, image.Width, image.Height, matrix, scaleFactor);
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
-        try { foreach (Stroke stroke in content.Strokes) stroke.Transform(matrix, true); }
+        try
+        {
+            var beforeInk = content.Strokes.Select(stroke => stroke.Clone()).ToList();
+            foreach (Stroke stroke in content.Strokes) stroke.Transform(matrix, true);
+            QueueInkReplacement(beforeInk, content.Strokes);
+        }
         finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
     }
 
@@ -343,7 +348,7 @@ public partial class MainWindow
         var insert = new Button
         {
             Content = creating ? "Insert equation" : "Apply", Width = 124, Height = 38,
-            IsDefault = true, Margin = new Thickness(8, 0, 0, 0), Background = BrushOf("#4F46E5"), Foreground = Brushes.White
+            IsDefault = true, Margin = new Thickness(8, 0, 0, 0), Background = UiBrush("AccentPrimaryBrush"), Foreground = UiBrush("OnAccentTextBrush")
         };
         void Validate()
         {
@@ -352,13 +357,13 @@ public partial class MainWindow
                 string renderLatex = EquationLatexCompatibility.ForRenderer(input.Text);
                 WpfTeXFormulaParser.Instance.Parse(renderLatex);
                 preview.Formula = renderLatex;
-                feedback.Text = "Preview is valid"; feedback.Foreground = BrushOf("#15803D");
+                feedback.Text = "Preview is valid"; feedback.Foreground = UiBrush("SuccessBrush");
                 insert.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
             }
             catch (Exception exception)
             {
                 feedback.Text = $"Check the LaTeX syntax: {exception.Message}";
-                feedback.Foreground = BrushOf("#B42318"); insert.IsEnabled = false;
+                feedback.Foreground = UiBrush("DangerBrush"); insert.IsEnabled = false;
             }
         }
         input.TextChanged += (_, _) => Validate();
@@ -381,7 +386,7 @@ public partial class MainWindow
             Owner = this, Title = creating ? "Insert math equation" : "Edit math equation",
             Width = 650, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.CanResizeWithGrip, MinWidth = 560, MinHeight = 540,
-            Background = BrushOf("#F8FAFC")
+            Background = UiBrush("AppBackgroundBrush")
         };
         insert.Click += (_, _) => { Validate(); if (insert.IsEnabled) dialog.DialogResult = true; };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -391,7 +396,7 @@ public partial class MainWindow
         root.Children.Add(new TextBlock
         {
             Text = "Type LaTeX below. The preview updates as you type, so syntax problems are visible before the equation reaches the page.",
-            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 16)
+            Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 16)
         });
         root.Children.Add(new TextBlock { Text = "LaTeX", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 7) });
         root.Children.Add(input); root.Children.Add(templates);

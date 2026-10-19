@@ -46,6 +46,7 @@ public partial class MainWindow
         {
             double top = PageTop(page);
             double height = PageHeightAt(page);
+            if (!IsMaterialized(top, height)) continue;
             BitmapSource contrast = PdfHighlightContrast.CreateFromVisual(
                 ObjectLayer, new Rect(0, top, PageWidth, height));
             AddContrastImage(contrast, top, height);
@@ -64,6 +65,7 @@ public partial class MainWindow
             SnapsToDevicePixels = true
         };
         Canvas.SetTop(image, top);
+        SetMaterializedPage(image, top);
         PdfContrastLayer.Children.Add(image);
     }
 

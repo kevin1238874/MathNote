@@ -1,4 +1,4 @@
-name: Windows build
+name: Windows quality and release
 
 on:
   push:
@@ -7,95 +7,174 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: mathnote-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
-  build-and-package:
+  quality-and-package:
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: write
+    env:
+      WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      UPDATE_KEY_ID: ${{ vars.UPDATE_KEY_ID }}
+      UPDATE_PUBLIC_KEY_BASE64: ${{ vars.UPDATE_PUBLIC_KEY_BASE64 }}
+      REVOKED_UPDATE_KEY_IDS: ${{ vars.REVOKED_UPDATE_KEY_IDS }}
+      MATHNOTE_UPDATE_PRIVATE_KEY: ${{ secrets.MATHNOTE_UPDATE_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Verify single-source version and tag
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF_NAME } else { '' }
+          ./scripts/verify-version.ps1 -Tag $tag
+
       - name: Restore
         run: dotnet restore MathNote.slnx
+
       - name: Build
         run: dotnet build MathNote.slnx -c Release --no-restore
-      - name: Expression parser smoke tests
+
+      - name: Functional, migration, recovery and security tests
         run: dotnet run --project tests/MathNote.SmokeTests -c Release --no-build
+
+      - name: Performance correctness gates
+        shell: pwsh
+        env:
+          MATHNOTE_PERFORMANCE_REPORT: artifacts/performance-report.json
+          MATHNOTE_BENCHMARK_PROFILE: github-windows-correctness
+        run: dotnet run --project tests/MathNote.PerformanceTests -c Release --no-build
+
       - name: Publish self-contained Windows application
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        run: dotnet publish src/MathNote.Desktop/MathNote.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o artifacts/publish
-      - name: Archive portable Windows build
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        shell: pwsh
-        run: Compress-Archive -Path artifacts/publish/* -DestinationPath artifacts/MathNote-win-x64.zip -Force
-      - name: Install Inno Setup
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        shell: pwsh
-        run: choco install innosetup --no-progress -y
-      - name: Build Windows installer
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $compiler)) {
-            throw "Inno Setup compiler was not found at $compiler"
+          dotnet restore src/MathNote.Desktop/MathNote.Desktop.csproj -r win-x64
+          dotnet publish src/MathNote.Desktop/MathNote.Desktop.csproj `
+            -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:MathNoteUpdateKeyId="$env:UPDATE_KEY_ID" `
+            -p:MathNoteUpdatePublicKey="$env:UPDATE_PUBLIC_KEY_BASE64" `
+            -p:MathNoteRevokedUpdateKeyIds="$env:REVOKED_UPDATE_KEY_IDS" `
+            -o artifacts/publish
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+
+      - name: UI automation on isolated user data
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: dotnet run --project tests/MathNote.UITests -c Release --no-build -- artifacts/publish/MathNote.exe
+
+      - name: Sign application binaries
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.WINDOWS_CERTIFICATE_BASE64 != ''
+        shell: pwsh
+        run: |
+          $certificate = Join-Path $env:RUNNER_TEMP 'mathnote-signing.pfx'
+          [IO.File]::WriteAllBytes($certificate, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+            Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          if (-not $signtool) { throw 'signtool.exe was not found.' }
+          Get-ChildItem artifacts/publish -Include *.exe,*.dll -Recurse | ForEach-Object {
+            & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+              /f $certificate /p $env:WINDOWS_CERTIFICATE_PASSWORD $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($_.FullName)" }
           }
-          & $compiler installer\MathNote.iss
-          if ($LASTEXITCODE -ne 0) {
-            throw 'Inno Setup compilation failed.'
-          }
-      - name: Upload portable Windows build
+          Remove-Item -LiteralPath $certificate -Force
+
+      - name: Record unsigned limitation
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.WINDOWS_CERTIFICATE_BASE64 == ''
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          'UNSIGNED BUILD: Windows SmartScreen may warn. Secure in-app installation remains disabled.' |
+            Set-Content artifacts/UNSIGNED-LIMITATION.txt -Encoding utf8NoBOM
+
+      - name: Install Inno Setup
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: choco install innosetup --no-progress -y
+
+      - name: Build portable archive and installer
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./scripts/publish.ps1 -Installer -SkipBuild
+
+      - name: Sign and verify installer
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.WINDOWS_CERTIFICATE_BASE64 != ''
+        shell: pwsh
+        run: |
+          $certificate = Join-Path $env:RUNNER_TEMP 'mathnote-signing.pfx'
+          [IO.File]::WriteAllBytes($certificate, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+            Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          $installer = Get-ChildItem artifacts/installer/MathNote_Setup_*.exe | Select-Object -First 1
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+            /f $certificate /p $env:WINDOWS_CERTIFICATE_PASSWORD $installer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installer signing failed.' }
+          & $signtool verify /pa /all $installer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installer signature verification failed.' }
+          Remove-Item -LiteralPath $certificate -Force
+
+      - name: Clean install, startup and uninstall safety
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem artifacts/installer/MathNote_Setup_*.exe | Select-Object -First 1
+          ./scripts/test-installer.ps1 -Installer $installer.FullName
+
+      - name: Create detached signed update manifest
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.MATHNOTE_UPDATE_PRIVATE_KEY != '' && env.WINDOWS_CERTIFICATE_BASE64 != ''
+        shell: pwsh
+        run: |
+          $props = [xml](Get-Content Directory.Build.props)
+          $version = [string]$props.Project.PropertyGroup.MathNoteVersion
+          $installer = Get-ChildItem artifacts/installer/MathNote_Setup_*.exe | Select-Object -First 1
+          dotnet run --project tools/MathNote.ReleaseTools -c Release --no-build -- `
+            --version $version --minimum-version 0.8.0 --channel stable `
+            --installer $installer.FullName `
+            --installer-url "https://github.com/${{ github.repository }}/releases/download/v$version/$($installer.Name)" `
+            --key-id $env:UPDATE_KEY_ID --output artifacts
+
+      - name: Refresh checksums and SBOM after signing
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $props = [xml](Get-Content Directory.Build.props)
+          ./scripts/release-metadata.ps1 -Version ([string]$props.Project.PropertyGroup.MathNoteVersion)
+
+      - name: Upload release candidate evidence
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: MathNote-win-x64
-          path: artifacts/MathNote-win-x64.zip
+          name: MathNote-release-candidate
+          path: |
+            artifacts/*.zip
+            artifacts/*.txt
+            artifacts/*.json
+            artifacts/*.sig
+            artifacts/installer/*.exe
           if-no-files-found: error
-          retention-days: 3
-      - name: Upload Windows setup
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: MathNote-Setup
-          path: artifacts/installer/MathNote_Setup_*.exe
-          if-no-files-found: error
-          retention-days: 3
-      - name: Publish tagged GitHub release
+          retention-days: 7
+
+      - name: Publish immutable tagged GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $setup = Get-ChildItem artifacts/installer/MathNote_Setup_*.exe | Select-Object -First 1
-          if (-not $setup) {
-            throw 'Setup executable was not generated.'
+          if (gh release view $env:GITHUB_REF_NAME --json tagName 2>$null) {
+            throw "Release $env:GITHUB_REF_NAME already exists; refusing to overwrite immutable assets."
           }
-          gh release view $env:GITHUB_REF_NAME --json tagName 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME `
-              artifacts/MathNote-win-x64.zip `
-              $setup.FullName `
-              --clobber
-            if ($LASTEXITCODE -ne 0) {
-              throw 'Updating release assets failed.'
-            }
-
-            gh release edit $env:GITHUB_REF_NAME `
-              --title "MathNote $env:GITHUB_REF_NAME"
-            if ($LASTEXITCODE -ne 0) {
-              throw 'Updating release metadata failed.'
-            }
-          }
-          else {
-            gh release create $env:GITHUB_REF_NAME `
-              artifacts/MathNote-win-x64.zip `
-              $setup.FullName `
-              --verify-tag `
-              --generate-notes `
-              --title "MathNote $env:GITHUB_REF_NAME"
-            if ($LASTEXITCODE -ne 0) {
-              throw 'Creating GitHub release failed.'
-            }
-          }
+          $assets = Get-ChildItem artifacts -File | Where-Object Extension -in '.zip','.txt','.json','.sig'
+          $assets += Get-ChildItem artifacts/installer/MathNote_Setup_*.exe
+          gh release create $env:GITHUB_REF_NAME @($assets.FullName) --verify-tag --generate-notes `
+            --title "MathNote $env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0) { throw 'Creating GitHub release failed.' }

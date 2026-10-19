@@ -1,13 +1,23 @@
 using MathNote.Application;
+using MathNote.Application.Commands;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using MathNote.Domain;
 using MathNote.Desktop;
+using MathNote.Desktop.Services;
 using MathNote.Infrastructure;
 using MathNote.Ink;
 using MathNote.Math;
 using MathNote.Pdf;
+using MathNote.Update;
 using Microsoft.Data.Sqlite;
+using NSec.Cryptography;
 using System.Windows;
 using System.Windows.Ink;
 using System.Windows.Input;
@@ -22,6 +32,291 @@ static void Equal(double expected, double actual)
     if (!double.IsFinite(actual) || System.Math.Abs(expected - actual) > 1e-8)
         throw new Exception($"Expected {expected}; actual {actual}");
 }
+
+if (SemanticVersion.Parse("1.0.0-rc.2").CompareTo(SemanticVersion.Parse("1.0.0-rc.10")) >= 0 ||
+    SemanticVersion.Parse("1.0.0-rc.10").CompareTo(SemanticVersion.Parse("1.0.0")) >= 0 ||
+    SemanticVersion.Parse("1.0.0+build.2").CompareTo(SemanticVersion.Parse("1.0.0+build.1")) != 0)
+    throw new Exception("Semantic-version anti-downgrade ordering is incorrect.");
+try
+{
+    new UpdateManifest
+    {
+        Version = "1.0.0-rc.1", MinSupportedVersion = "1.0.0", Channel = "stable",
+        ReleaseDate = DateTimeOffset.UtcNow, InstallerUrl = "https://updates.example/setup.exe",
+        Sha256 = new string('a', 64), InstallerSizeBytes = 1, KeyId = "test"
+    }.Validate();
+    throw new Exception("An internally inconsistent stable update manifest was accepted.");
+}
+catch (InvalidDataException) { }
+byte[] signedManifest = System.Text.Encoding.UTF8.GetBytes(
+    """{"version":"1.0.0","keyId":"test","installerSizeBytes":42}""");
+using (NSec.Cryptography.Key signingKey = NSec.Cryptography.Key.Create(SignatureAlgorithm.Ed25519,
+           new KeyCreationParameters { ExportPolicy = KeyExportPolicies.AllowPlaintextExport }))
+{
+    byte[] publicKey = signingKey.PublicKey.Export(KeyBlobFormat.RawPublicKey);
+    byte[] canonicalManifest = JsonCanonicalizer.Canonicalize(signedManifest);
+    byte[] signature = SignatureAlgorithm.Ed25519.Sign(signingKey, canonicalManifest);
+    var verifier = new ManifestSignatureVerifier(
+        new Dictionary<string, byte[]> { ["test"] = publicKey });
+    if (!verifier.Verify(signedManifest, signature, "test"))
+        throw new Exception("A valid detached Ed25519 update signature was rejected.");
+    signedManifest[^2] ^= 1;
+    if (verifier.Verify(signedManifest, signature, "test"))
+        throw new Exception("A modified update manifest passed detached signature verification.");
+
+    var revokedVerifier = new ManifestSignatureVerifier(
+        new Dictionary<string, byte[]> { ["test"] = publicKey },
+        new HashSet<string>(StringComparer.Ordinal) { "test" });
+    if (revokedVerifier.Verify(canonicalManifest, signature, "test"))
+        throw new Exception("A revoked update signing key was still accepted.");
+}
+try
+{
+    _ = JsonCanonicalizer.Canonicalize(
+        System.Text.Encoding.UTF8.GetBytes("{\"keyId\":\"trusted\",\"KeyId\":\"ambiguous\"}"));
+    throw new Exception("A case-ambiguous signed update manifest was accepted.");
+}
+catch (InvalidDataException exception) when (exception.Message.Contains("ambiguous", StringComparison.OrdinalIgnoreCase)) { }
+
+string updateTestRoot = Path.Combine(Path.GetTempPath(), $"MathNote-update-{Guid.NewGuid():N}");
+try
+{
+    byte[] installerBytes = [0x4D, 0x5A, 1, 2, 3, 4, 5, 6];
+    using var updateKey = NSec.Cryptography.Key.Create(SignatureAlgorithm.Ed25519,
+        new KeyCreationParameters { ExportPolicy = KeyExportPolicies.AllowPlaintextExport });
+    byte[] updatePublicKey = updateKey.PublicKey.Export(KeyBlobFormat.RawPublicKey);
+    var manifest = new UpdateManifest
+    {
+        Version = "0.8.5", ReleaseDate = DateTimeOffset.UtcNow,
+        MinSupportedVersion = "0.8.0", Channel = "stable",
+        InstallerUrl = "https://updates.example/MathNote-Setup.exe",
+        InstallerSizeBytes = installerBytes.Length,
+        Sha256 = Convert.ToHexString(SHA256.HashData(installerBytes)).ToLowerInvariant(),
+        KeyId = "test-release", ReleaseNotesEn = "Security test"
+    };
+    byte[] manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    byte[] updateSignature = SignatureAlgorithm.Ed25519.Sign(updateKey,
+        JsonCanonicalizer.Canonicalize(manifestBytes));
+    using var updateHttp = new HttpClient(new StaticUpdateHandler(new Dictionary<string, byte[]>
+    {
+        ["/version.json"] = manifestBytes,
+        ["/version.json.sig"] = System.Text.Encoding.UTF8.GetBytes(Convert.ToBase64String(updateSignature)),
+        ["/MathNote-Setup.exe"] = installerBytes
+    }));
+    var updateService = new SafeUpdateService(updateHttp,
+        new Uri("https://updates.example/version.json"),
+        new Dictionary<string, byte[]> { ["test-release"] = updatePublicKey },
+        new AcceptingAuthenticodeVerifier(), updateTestRoot);
+    UpdateCheckResult noDowngrade = await updateService.CheckAsync(
+        SemanticVersion.Parse("0.8.5"), UpdateChannel.Stable);
+    if (noDowngrade.Availability != UpdateAvailability.UpToDate)
+        throw new Exception("The updater offered a same-version replay or downgrade.");
+    UpdateCheckResult check = await updateService.CheckAsync(
+        SemanticVersion.Parse("0.8.4"), UpdateChannel.Stable);
+    if (check.Availability != UpdateAvailability.Available)
+        throw new Exception("A valid newer signed update was not offered.");
+    string verifiedInstaller = await updateService.DownloadAndVerifyAsync(check.Manifest);
+    if (!File.ReadAllBytes(verifiedInstaller).SequenceEqual(installerBytes) ||
+        (await updateService.GetStateAsync()).Stage != UpdateStage.AwaitingConsent)
+        throw new Exception("A signed update did not complete size/hash verification and consent staging.");
+    try
+    {
+        await updateService.DownloadAndVerifyAsync(manifest with
+        {
+            Version = "0.8.6",
+            Sha256 = new string('0', 64)
+        });
+        throw new Exception("An installer with the wrong signed SHA-256 was accepted.");
+    }
+    catch (CryptographicException) { }
+    if ((await updateService.GetStateAsync()).Stage != UpdateStage.Failed ||
+        Directory.EnumerateFiles(Path.Combine(updateTestRoot, "Updates"), "*.partial").Any())
+        throw new Exception("A rejected installer did not enter a clean recoverable update state.");
+    var updateStateStore = new UpdateStateStore(
+        Path.Combine(updateTestRoot, "Updates", "update-state.json"));
+    await updateStateStore.SaveAsync(new UpdateState
+    {
+        Stage = UpdateStage.Installing,
+        Version = manifest.Version,
+        InstallerPath = verifiedInstaller
+    });
+    await updateService.MarkCurrentVersionHealthyAsync(SemanticVersion.Parse(manifest.Version));
+    if ((await updateService.GetStateAsync()).Stage != UpdateStage.Completed)
+        throw new Exception("A successfully started installed version did not complete the persisted update state.");
+}
+finally
+{
+    if (Directory.Exists(updateTestRoot)) Directory.Delete(updateTestRoot, recursive: true);
+}
+
+var extents = Enumerable.Range(0, 100)
+    .Select(index => new PageExtent(index, index * 1300d, 1300)).ToList();
+MaterializedPageWindow pageWindow = PageMaterialization.Calculate(extents, 50 * 1300d, 900);
+if (!pageWindow.Contains(50) || pageWindow.Last - pageWindow.First > 4)
+    throw new Exception("Phase 8 page virtualization materialized an unbounded page range.");
+
+var dependencyA = new GeometryPoint { Label = "A" };
+var dependencyB = new GeometryPoint { Label = "B", Parents = [dependencyA.Id] };
+var dependencyC = new GeometryPoint { Label = "C", Parents = [dependencyB.Id] };
+var dependencyDocument = new NoteDocument { Points = [dependencyA, dependencyB, dependencyC] };
+DependencyGraph dependencyGraph = DependencyGraph.FromDocument(dependencyDocument);
+var affected = dependencyGraph.Descendants([new DependencyNodeId("point", dependencyA.Id)]);
+if (affected.Count != 3 || affected[^1].Id != dependencyC.Id)
+    throw new Exception("Phase 8 dependency propagation lost a descendant or topological order.");
+dependencyB.Kind = GeometryPointKind.FixedOffset;
+dependencyB.Parameter1 = 10;
+dependencyB.Parameter2 = 5;
+dependencyC.Kind = GeometryPointKind.FixedOffset;
+dependencyC.Parameter1 = -2;
+dependencyC.Parameter2 = 3;
+dependencyA.X = 20;
+dependencyA.Y = 30;
+IReadOnlyList<Guid> recomputedPoints = GeometryEngine.RecomputeAffected(
+    dependencyDocument, [dependencyA.Id]);
+if (!recomputedPoints.SequenceEqual([dependencyB.Id, dependencyC.Id]) ||
+    dependencyB.X != 30 || dependencyB.Y != 35 || dependencyC.X != 28 || dependencyC.Y != 38)
+    throw new Exception("Dynamic geometry recomputation did not update only the dirty DAG descendants.");
+dependencyA.Parents = [dependencyC.Id];
+try
+{
+    _ = DependencyGraph.FromDocument(dependencyDocument);
+    throw new Exception("A cyclic dependency graph was accepted.");
+}
+catch (InvalidDataException exception) when (exception.Message.Contains("cycle", StringComparison.OrdinalIgnoreCase)) { }
+
+var migration = new DocumentMigrationPipeline();
+var legacyManifest = JsonNode.Parse("""{"title":"Legacy","futureMetadata":{"kept":true}}""")!.AsObject();
+JsonObject migratedManifest = migration.UpgradeToLatest(legacyManifest);
+if (migratedManifest["documentSchemaVersion"]!.GetValue<int>() != DocumentSchema.CurrentVersion ||
+    migratedManifest["futureMetadata"]?["kept"]?.GetValue<bool>() != true)
+    throw new Exception("Sequential migration lost an unknown manifest field.");
+var pascalCaseLegacy = JsonNode.Parse("""
+{
+  "Title":"Pascal v0",
+  "PageCount":1,
+  "Pages":[{"Name":"Legacy page"}],
+  "Points":[],
+  "Geometry":[],
+  "Graphs":[],
+  "TextWidgets":[],
+  "ImageWidgets":[]
+}
+""")!.AsObject();
+JsonObject migratedPascalCase = migration.UpgradeToLatest(pascalCaseLegacy);
+if (migratedPascalCase.ContainsKey("Pages") || migratedPascalCase.ContainsKey("DocumentSchemaVersion") ||
+    migratedPascalCase["pages"] is not JsonArray { Count: 1 })
+    throw new Exception("The v0 PascalCase migration left duplicate case-insensitive keys or lost pages.");
+var migratedPascalDocument = JsonSerializer.Deserialize<NoteDocument>(
+    migratedPascalCase.ToJsonString(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+if (migratedPascalDocument?.Title != "Pascal v0" || migratedPascalDocument.Pages.Count != 1)
+    throw new Exception("The v0 PascalCase notebook could not be deserialized after migration.");
+try
+{
+    migration.UpgradeToLatest(JsonNode.Parse("""{"documentSchemaVersion":999}""")!.AsObject());
+    throw new Exception("A future notebook schema was accepted by an older build.");
+}
+catch (NotSupportedException exception) when (exception.Message.Contains("newer", StringComparison.OrdinalIgnoreCase)) { }
+
+var deltaDocument = new NoteDocument
+{
+    Points = Enumerable.Range(0, 2_500).Select(index => new GeometryPoint
+    {
+        Label = $"P_{index}", X = index, Y = index
+    }).ToList()
+};
+GeometryDocumentState beforeDelta = GeometryDocumentState.Capture(deltaDocument);
+deltaDocument.Points[2042].X = 42_000;
+GeometryDocumentState afterDelta = GeometryDocumentState.Capture(deltaDocument);
+DocumentStateDelta pointDelta = DocumentStateDelta.Create(beforeDelta, afterDelta);
+if (pointDelta.IsEmpty || pointDelta.EstimatedBytes > 20_000)
+    throw new Exception("A one-point edit was not represented as a bounded entity delta.");
+var deltaHistory = new DocumentCommandExecutor(maximumSteps: 100, maximumBytes: 30 * 1024 * 1024);
+deltaHistory.RecordApplied(pointDelta);
+if (!deltaHistory.Undo(deltaDocument) || deltaDocument.Points[2042].X != 2042 ||
+    !deltaHistory.Redo(deltaDocument) || deltaDocument.Points[2042].X != 42_000)
+    throw new Exception("Delta undo/redo did not restore the edited entity.");
+
+var inkHistoryDocument = new NoteDocument();
+var inkHistoryCanvas = new StrokeCollection();
+var inkHistory = new DocumentCommandExecutor(maximumSteps: 100, maximumBytes: 30 * 1024 * 1024);
+for (int strokeIndex = 0; strokeIndex < 50; strokeIndex++)
+{
+    var points = new StylusPointCollection(Enumerable.Range(0, 12)
+        .Select(pointIndex => new StylusPoint(pointIndex, strokeIndex + pointIndex * .25)));
+    var stroke = new Stroke(points);
+    InkStrokeDelta delta = InkStrokeDelta.Create([stroke], null);
+    inkHistoryCanvas.Add(stroke);
+    inkHistory.RecordApplied(new InkStrokeDeltaCommand(inkHistoryCanvas, delta));
+}
+if (inkHistory.UndoCount != 50 || inkHistory.HistoryBytes >= 1024 * 1024)
+    throw new Exception(
+        $"50 ink deltas consumed {inkHistory.HistoryBytes} bytes or were trimmed ({inkHistory.UndoCount} steps).");
+for (int step = 0; step < 50; step++)
+    if (!inkHistory.Undo(inkHistoryDocument)) throw new Exception("Ink undo history ended early.");
+if (inkHistoryCanvas.Count != 0)
+    throw new Exception("Undoing 50 ink additions did not remove exactly those strokes.");
+for (int step = 0; step < 50; step++)
+    if (!inkHistory.Redo(inkHistoryDocument)) throw new Exception("Ink redo history ended early.");
+if (inkHistoryCanvas.Count != 50)
+    throw new Exception("Redoing 50 ink additions did not restore exactly those strokes.");
+
+using (var workCoordinator = new RevisionedWorkCoordinator())
+{
+    int published = 0;
+    bool stalePublished = await workCoordinator.RunLatestAsync(
+        4, _ => Task.FromResult(9), revision => revision == 5, value => published = value);
+    bool currentPublished = await workCoordinator.RunLatestAsync(
+        5, _ => Task.FromResult(11), revision => revision == 5, value => published = value);
+    if (stalePublished || !currentPublished || published != 11)
+        throw new Exception("Revision-gated background work published a stale result.");
+}
+
+var phaseNinePreferences = new UiPreferences
+{
+    SidebarWidth = 40,
+    InspectorWidth = 5000,
+    MouseWheelSpeed = 0,
+    PrecisionTouchpadSpeed = 9,
+    ScrollSmoothing = 1,
+    GuidanceDurationSeconds = 0,
+    TextScale = 3,
+    WindowWidth = 100,
+    WindowHeight = 100
+};
+phaseNinePreferences.Normalize();
+Equal(220, phaseNinePreferences.SidebarWidth);
+Equal(620, phaseNinePreferences.InspectorWidth);
+Equal(.25, phaseNinePreferences.MouseWheelSpeed);
+Equal(3, phaseNinePreferences.PrecisionTouchpadSpeed);
+Equal(.75, phaseNinePreferences.ScrollSmoothing);
+Equal(1, phaseNinePreferences.GuidanceDurationSeconds);
+Equal(1.5, phaseNinePreferences.TextScale);
+Equal(760, phaseNinePreferences.WindowWidth);
+Equal(560, phaseNinePreferences.WindowHeight);
+
+var transformedImage = new ImageWidget
+{
+    AssetKey = "phase9.png", RotationDegrees = 270, LockAspectRatio = false,
+    CropLeft = .1, CropTop = .2, CropRight = .15, CropBottom = .05
+};
+ImageWidget transformedImageCopy = transformedImage.Copy();
+if (transformedImageCopy.RotationDegrees != 270 || transformedImageCopy.LockAspectRatio ||
+    transformedImageCopy.CropLeft != .1 || transformedImageCopy.CropTop != .2 ||
+    transformedImageCopy.CropRight != .15 || transformedImageCopy.CropBottom != .05)
+    throw new Exception("Non-destructive image transform state was not copied.");
+var quarterTurnImage = new ImageWidget { X = 100, Y = 200, Width = 400, Height = 200 };
+MethodInfo rotateImageQuarterTurn = typeof(MainWindow).GetMethod(
+    "RotateImageQuarterTurn", BindingFlags.Static | BindingFlags.NonPublic)
+    ?? throw new Exception("Image quarter-turn helper is unavailable.");
+rotateImageQuarterTurn.Invoke(null, [quarterTurnImage]);
+Equal(200, quarterTurnImage.Width);
+Equal(400, quarterTurnImage.Height);
+Equal(200, quarterTurnImage.X);
+Equal(100, quarterTurnImage.Y);
+Equal(90, quarterTurnImage.RotationDegrees);
+Equal(300, quarterTurnImage.X + quarterTurnImage.Width / 2);
+Equal(300, quarterTurnImage.Y + quarterTurnImage.Height / 2);
 
 MethodInfo clampPastePosition = typeof(MainWindow).GetMethod(
     "ClampPastedObjectPosition", BindingFlags.Static | BindingFlags.NonPublic)
@@ -418,6 +713,23 @@ var pressureCanvasThread = new Thread(() =>
             "Smoke test",
             true,
             false)!;
+        object tiltedSample = Activator.CreateInstance(
+            nativeSampleType,
+            20,
+            20,
+            0.4f,
+            true,
+            "Smoke test",
+            true,
+            false,
+            55,
+            20)!;
+        var tiltedAttributes = new DrawingAttributes { Width = 8, Height = 8 };
+        MethodInfo applyNativeTilt = typeof(PressureAwareInkCanvas).GetMethod(
+            "ApplyNativeTilt", BindingFlags.Static | BindingFlags.NonPublic)!;
+        applyNativeTilt.Invoke(null, [tiltedAttributes, tiltedSample]);
+        if (tiltedAttributes.Height >= 8 || tiltedAttributes.StylusTipTransform.IsIdentity)
+            throw new Exception("Native pen tilt was not reflected in the brush nib without altering pressure input.");
         Array nativeSamples = Array.CreateInstance(nativeSampleType, 1);
         nativeSamples.SetValue(nativeSample, 0);
         MethodInfo beginNativeStroke = typeof(PressureAwareInkCanvas).GetMethod(
@@ -1583,7 +1895,8 @@ try
     persisted.ImageWidgets.Add(new ImageWidget
     {
         Name = "Diagram", AssetKey = assetKey, X = 100, Y = 260, Width = 320, Height = 200,
-        CropLeft = 0.1, CropTop = 0.05, CropRight = 0.2, CropBottom = 0.15
+        CropLeft = 0.1, CropTop = 0.05, CropRight = 0.2, CropBottom = 0.15,
+        RotationDegrees = 90, LockAspectRatio = false
     });
     byte[] ink = [1, 2, 3, 4, 5];
     await store.SaveAsync(new NotePackage(persisted, ink,
@@ -1619,7 +1932,9 @@ try
         loaded.Document.ImageWidgets[0].CropLeft != 0.1 ||
         loaded.Document.ImageWidgets[0].CropTop != 0.05 ||
         loaded.Document.ImageWidgets[0].CropRight != 0.2 ||
-        loaded.Document.ImageWidgets[0].CropBottom != 0.15 || loaded.Assets is null ||
+        loaded.Document.ImageWidgets[0].CropBottom != 0.15 ||
+        loaded.Document.ImageWidgets[0].RotationDegrees != 90 ||
+        loaded.Document.ImageWidgets[0].LockAspectRatio || loaded.Assets is null ||
         !loaded.Assets.TryGetValue(assetKey, out var loadedAsset) || !loadedAsset.SequenceEqual(imageAsset) ||
         !loaded.InkData.SequenceEqual(ink))
         throw new Exception("A saved notebook did not round-trip correctly.");
@@ -1652,6 +1967,106 @@ try
         pdfNotebook.Document.Pages[0].BackgroundSourcePage != 1 ||
         pdfNotebook.Assets is null || !pdfNotebook.Assets.ContainsKey(pdfAssetKey))
         throw new Exception("Creating a notebook directly from PDF pages added or lost page content.");
+
+    string recoveryRoot = Path.Combine(temporaryRoot, "recovery");
+    var recoveryStore = new LocalNoteStore(recoveryRoot);
+    var recoveryDocument = new NoteDocument
+    {
+        Title = "Known good generation 1", PageCount = 1,
+        Pages = [NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Ruled)]
+    };
+    await recoveryStore.SaveAsync(new NotePackage(recoveryDocument, []));
+    recoveryDocument.Title = "Known good generation 2";
+    recoveryDocument.UpdatedUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+    await recoveryStore.SaveAsync(new NotePackage(recoveryDocument, []));
+    string primaryPackage = Path.Combine(recoveryRoot, "Notes", $"{recoveryDocument.Id:N}.mathnote");
+    await File.WriteAllBytesAsync(primaryPackage, [0x13, 0x37, 0x00]);
+    NoteRecoveryNotice? recoveryNotice = null;
+    var reopeningStore = new LocalNoteStore(recoveryRoot);
+    reopeningStore.NoteRecovered += (_, notice) => recoveryNotice = notice;
+    NotePackage? recoveredPackage = await reopeningStore.LoadAsync(recoveryDocument.Id);
+    if (recoveredPackage?.Document.Title != "Known good generation 1" ||
+        recoveryNotice is null || !File.Exists(primaryPackage) ||
+        string.IsNullOrWhiteSpace(recoveryNotice.QuarantinedPackage) ||
+        !File.Exists(recoveryNotice.QuarantinedPackage))
+        throw new Exception("A corrupt primary note was not recovered and quarantined from its last known-good backup.");
+
+    string interruptedRoot = Path.Combine(temporaryRoot, "interrupted-save");
+    var uninterruptedStore = new LocalNoteStore(interruptedRoot);
+    var interruptedDocument = new NoteDocument
+    {
+        Title = "Before interrupted save", PageCount = 1,
+        Pages = [NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Ruled)]
+    };
+    await uninterruptedStore.SaveAsync(new NotePackage(interruptedDocument, []));
+    interruptedDocument.Title = "Must not replace primary";
+    var failingStore = new LocalNoteStore(interruptedRoot,
+        new TestFaultInjector(StorageCommitPoint.TemporaryPackageValidated));
+    try
+    {
+        await failingStore.SaveAsync(new NotePackage(interruptedDocument, []));
+        throw new Exception("The storage fault injector did not interrupt save.");
+    }
+    catch (TestStorageFaultException) { }
+    NotePackage? afterInterruptedSave = await uninterruptedStore.LoadAsync(interruptedDocument.Id);
+    if (afterInterruptedSave?.Document.Title != "Before interrupted save")
+        throw new Exception("An interrupted save replaced the last known-good notebook.");
+
+    interruptedDocument.Title = "Package committed before index crash";
+    interruptedDocument.UpdatedUtc = DateTimeOffset.UtcNow.AddSeconds(2);
+    var postReplaceFailure = new LocalNoteStore(interruptedRoot,
+        new TestFaultInjector(StorageCommitPoint.PrimaryPackageReplaced));
+    try
+    {
+        await postReplaceFailure.SaveAsync(new NotePackage(interruptedDocument, []));
+        throw new Exception("The post-replace fault injector did not interrupt save.");
+    }
+    catch (TestStorageFaultException) { }
+    var repairedIndexStore = new LocalNoteStore(interruptedRoot);
+    NoteSummary? repairedSummary = (await repairedIndexStore.ListAsync())
+        .SingleOrDefault(summary => summary.Id == interruptedDocument.Id);
+    if (repairedSummary?.Title != "Package committed before index crash")
+        throw new Exception("A pending package commit did not repair its metadata index after restart.");
+
+    string lockedRoot = Path.Combine(temporaryRoot, "locked-primary");
+    var lockedStore = new LocalNoteStore(lockedRoot);
+    var lockedDocument = new NoteDocument
+    {
+        Title = "Locked primary remains valid", PageCount = 1,
+        Pages = [NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Ruled)]
+    };
+    await lockedStore.SaveAsync(new NotePackage(lockedDocument, []));
+    string lockedPackagePath = Path.Combine(lockedRoot, "Notes", $"{lockedDocument.Id:N}.mathnote");
+    await using (var lockedPackage = new FileStream(
+                     lockedPackagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        lockedDocument.Title = "Must not replace a locked primary";
+        try
+        {
+            await lockedStore.SaveAsync(new NotePackage(lockedDocument, []));
+            throw new Exception("Saving over a locked primary unexpectedly succeeded.");
+        }
+        catch (IOException) { }
+    }
+    NotePackage? afterLockedSave = await lockedStore.LoadAsync(lockedDocument.Id);
+    if (afterLockedSave?.Document.Title != "Locked primary remains valid")
+        throw new Exception("A failed locked-file save damaged the last known-good package.");
+
+    string corruptIndexRoot = Path.Combine(temporaryRoot, "corrupt-index");
+    var indexedStore = new LocalNoteStore(corruptIndexRoot);
+    var indexedDocument = new NoteDocument
+    {
+        Title = "Rebuild index from package", PageCount = 1,
+        Pages = [NotebookPage.Create(PaperSizeKind.A4, false, PaperStyle.Ruled)]
+    };
+    await indexedStore.SaveAsync(new NotePackage(indexedDocument, []));
+    SqliteConnection.ClearAllPools();
+    await File.WriteAllBytesAsync(Path.Combine(corruptIndexRoot, "notes.db"), [1, 2, 3, 4, 5]);
+    var rebuiltIndexStore = new LocalNoteStore(corruptIndexRoot);
+    if (!(await rebuiltIndexStore.ListAsync()).Any(note =>
+            note.Id == indexedDocument.Id && note.Title == indexedDocument.Title) ||
+        !Directory.EnumerateFiles(corruptIndexRoot, "notes.db.corrupt-*").Any())
+        throw new Exception("A corrupt SQLite index was not quarantined and rebuilt from packages.");
 }
 finally
 {
@@ -1659,4 +2074,49 @@ finally
     if (Directory.Exists(temporaryRoot)) Directory.Delete(temporaryRoot, recursive: true);
 }
 Console.WriteLine("All MathNote smoke tests passed.");
-Environment.Exit(0);
+Console.Out.Flush();
+NativeProcess.TerminateProcess(NativeProcess.GetCurrentProcess(), 0);
+
+sealed class TestStorageFaultException : IOException
+{
+}
+
+sealed class TestFaultInjector(StorageCommitPoint target) : IStorageFaultInjector
+{
+    public void ThrowIfRequested(StorageCommitPoint point, Guid documentId)
+    {
+        if (point == target) throw new TestStorageFaultException();
+    }
+}
+
+sealed class AcceptingAuthenticodeVerifier : IAuthenticodeVerifier
+{
+    public bool IsTrusted(string filePath) => File.Exists(filePath);
+}
+
+sealed class StaticUpdateHandler(IReadOnlyDictionary<string, byte[]> responses) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        string path = request.RequestUri?.AbsolutePath ?? string.Empty;
+        if (!responses.TryGetValue(path, out byte[]? bytes))
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(bytes), RequestMessage = request
+        };
+        response.Content.Headers.ContentLength = bytes.Length;
+        return Task.FromResult(response);
+    }
+}
+
+static class NativeProcess
+{
+    [DllImport("kernel32.dll")]
+    internal static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
+}

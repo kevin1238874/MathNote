@@ -308,6 +308,36 @@ public static class GeometryEngine
         finally { visiting.Remove(vertexId); }
     }
 
+    /// <summary>
+    /// Recomputes only the dirty point subgraph caused by the supplied source points.
+    /// The reverse dependency walk and topological ordering keep interactive dragging
+    /// proportional to the affected construction instead of the whole document.
+    /// </summary>
+    public static IReadOnlyList<Guid> RecomputeAffected(
+        NoteDocument document, IEnumerable<Guid> changedPointIds)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(changedPointIds);
+        var graph = DependencyGraph.FromDocument(document);
+        var sourceNodes = changedPointIds.Distinct()
+            .Select(id => new DependencyNodeId("point", id))
+            .ToList();
+        IReadOnlyList<DependencyNodeId> descendants = graph.Descendants(sourceNodes);
+        IReadOnlyList<DependencyNodeId> ordered = graph.TopologicalOrder(descendants);
+        var recomputed = new List<Guid>();
+        foreach (DependencyNodeId node in ordered)
+        {
+            if (node.Kind != "point") continue;
+            GeometryPoint? point = document.Points.FirstOrDefault(value => value.Id == node.Id);
+            if (point is null || point.Kind == GeometryPointKind.Free) continue;
+            var resolved = Resolve(document, point.Id);
+            point.X = resolved.X;
+            point.Y = resolved.Y;
+            recomputed.Add(point.Id);
+        }
+        return recomputed;
+    }
+
     public static string NextLabel(NoteDocument document)
     {
         var used = document.Points.Select(p => p.Label)

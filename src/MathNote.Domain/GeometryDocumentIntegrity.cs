@@ -184,7 +184,8 @@ public static class GeometryDocumentIntegrity
                 new[]
                 {
                     image.X, image.Y, image.Width, image.Height, image.Opacity,
-                    image.CropLeft, image.CropTop, image.CropRight, image.CropBottom
+                    image.CropLeft, image.CropTop, image.CropRight, image.CropBottom,
+                    image.RotationDegrees
                 }.Any(value => !double.IsFinite(value)) ||
                 image.Width < 20 || image.Height < 20 || image.Opacity is < 0 or > 1 ||
                 image.CropLeft is < 0 or >= 1 || image.CropTop is < 0 or >= 1 ||
@@ -211,6 +212,8 @@ public static class GeometryDocumentIntegrity
             issues.Add("The point dependency graph contains a cycle.");
             break;
         }
+        try { _ = DependencyGraph.FromDocument(document); }
+        catch (InvalidDataException exception) { issues.Add(exception.Message); }
         return issues.Distinct().ToList();
     }
 

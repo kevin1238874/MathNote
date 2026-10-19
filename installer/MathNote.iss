@@ -1,5 +1,10 @@
 #define MyAppName "MathNote"
-#define MyAppVersion "0.8.4"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.9.0"
+#endif
+#ifndef MyAppNumericVersion
+  #define MyAppNumericVersion "0.9.0"
+#endif
 #define MyAppExeName "MathNote.exe"
 
 [Setup]
@@ -11,7 +16,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\artifacts\installer
-OutputBaseFilename=MathNote_Setup_0.8.4
+OutputBaseFilename=MathNote_Setup_{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -19,9 +24,14 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 SetupIconFile=..\src\MathNote.Desktop\Assets\Icons\App\mathnote.ico
-VersionInfoVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppNumericVersion}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+MinVersion=10.0.17763
+CloseApplications=force
+RestartApplications=no
+SetupLogging=yes
+UsePreviousAppDir=yes
 
 [Files]
 Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -11,6 +12,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MathNote.Application;
+using MathNote.Application.Commands;
+using MathNote.Desktop.Services;
 using MathNote.Domain;
 using MathNote.Infrastructure;
 using MathNote.Ink;
@@ -28,8 +31,10 @@ public partial class MainWindow : Window
     private const double PageWidth = 920;
     private const double PageHeight = 1300;
     private const double PageGap = 0;
-    private const int MaximumPages = 80;
+    private const int MaximumPages = 500;
     private const int WmMouseHWheel = 0x020E;
+    private const int WmGetMinMaxInfo = 0x0024;
+    private const uint MonitorDefaultToNearest = 0x00000002;
     private static readonly Guid StrokePageIdProperty = new("7B34D019-8BA9-44A9-8F55-8C32D10D91E8");
     private static readonly string[] PenPaletteColors =
     [
@@ -53,17 +58,22 @@ public partial class MainWindow : Window
         "#FEF9C3", "#D1FAE5", "#CFFAFE", "#DBEAFE", "#EDE9FE", "#FAE8FF"
     ];
 
-    private readonly NoteService _notes = new(new LocalNoteStore());
+    private readonly LocalNoteStore _noteStore;
+    private readonly NoteService _notes;
     private readonly MainViewModel _viewModel = new();
     private readonly DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(20) };
     private readonly DispatcherTimer _groupHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(380) };
     private readonly DispatcherTimer _animationTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _zoomIdleTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
+    private readonly DispatcherTimer _zoomAnimationTimer = new(DispatcherPriority.Render)
+        { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer _scrollAnimationTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer _toolHintTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly ScaleTransform _scale = new(1, 1);
-    private readonly Stack<CanvasSnapshot> _undo = new();
-    private readonly Stack<CanvasSnapshot> _redo = new();
+    private const int MaximumUndoSteps = 100;
+    private const long MaximumUndoBytes = 30 * 1024 * 1024;
+    private readonly DocumentCommandExecutor _commandExecutor =
+        new(MaximumUndoSteps, MaximumUndoBytes);
     private Dictionary<string, byte[]> _embeddedAssets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, BitmapSource> _pdfBackgroundCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _pdfBackgroundPixels = new(StringComparer.OrdinalIgnoreCase);
@@ -73,8 +83,15 @@ public partial class MainWindow : Window
     private int _pdfBackgroundWindowCenter = -1;
     private int? _forcedPdfBackgroundPage;
     private bool _pdfViewportRefreshPending;
+    private MaterializedPageWindow _materializedPages = MaterializedPageWindow.Empty;
+    private HashSet<int>? _incrementalRenderPages;
+    private int? _renderingPageIndex;
     private bool _regionEraseGesture;
     private bool _regionEraseChanged;
+    private readonly List<Stroke> _pendingInkAdded = new();
+    private readonly List<Stroke> _pendingInkRemoved = new();
+    private readonly List<Stroke> _queuedInkAdded = new();
+    private readonly List<Stroke> _queuedInkRemoved = new();
 
     private NoteDocument? _document;
     private CanvasSnapshot? _lastSnapshot;
@@ -105,8 +122,10 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _autoPageAppendArmed = true;
     private double _lastBoardVerticalOffset;
-    private int _revision;
+    private long _revision;
     private double _zoomTarget = 1;
+    private Point _zoomBoardAnchor;
+    private Point _zoomViewportAnchor;
     private bool _zoomGestureActive;
     private bool _smoothScrollActive;
     private bool _initialEditorViewPending = true;
@@ -153,17 +172,88 @@ public partial class MainWindow : Window
     private Point _inkRotationCenter;
     private double _inkRotationLastAngle;
     private StrokeCollection? _inkRotationStrokes;
+    private IReadOnlyList<Stroke>? _inkSelectionBeforeEdit;
 
     private sealed record CanvasSnapshot(
-        byte[] Ink,
         GeometryDocumentState Document,
         IReadOnlyDictionary<string, byte[]> Assets);
+
+    private sealed class EditorDelta : IDocumentCommand
+    {
+        private sealed record AssetChange(byte[]? Before, byte[]? After);
+        private readonly MainWindow _owner;
+        private readonly Dictionary<string, AssetChange> _assets;
+
+        private EditorDelta(MainWindow owner, DocumentStateDelta document, InkStrokeDelta ink,
+            Dictionary<string, AssetChange> assets)
+        {
+            _owner = owner;
+            Document = document;
+            Ink = ink;
+            _assets = assets;
+            EstimatedBytes = document.EstimatedBytes + ink.EstimatedBytes + assets.Sum(value =>
+                    value.Key.Length * 2L + (value.Value.Before?.LongLength ?? 0) +
+                    (value.Value.After?.LongLength ?? 0));
+        }
+
+        public Guid CommandId { get; } = Guid.NewGuid();
+        public string Name => "Editor change";
+        public long ExpectedRevision => -1;
+        public DocumentStateDelta Document { get; }
+        public InkStrokeDelta Ink { get; }
+        public IReadOnlyList<Stroke> AddedStrokes => Ink.AddedStrokes;
+        public IReadOnlyList<Stroke> RemovedStrokes => Ink.RemovedStrokes;
+        public long EstimatedBytes { get; }
+        public bool IsEmpty => Document.IsEmpty && Ink.IsEmpty && _assets.Count == 0;
+
+        public static EditorDelta Create(
+            MainWindow owner, CanvasSnapshot before, CanvasSnapshot after, InkStrokeDelta? ink)
+        {
+            var assets = new Dictionary<string, AssetChange>(StringComparer.OrdinalIgnoreCase);
+            foreach (string key in before.Assets.Keys.Union(after.Assets.Keys, StringComparer.OrdinalIgnoreCase))
+            {
+                before.Assets.TryGetValue(key, out byte[]? oldValue);
+                after.Assets.TryGetValue(key, out byte[]? newValue);
+                if (oldValue is not null && newValue is not null && oldValue.AsSpan().SequenceEqual(newValue))
+                    continue;
+                assets[key] = new AssetChange(oldValue?.ToArray(), newValue?.ToArray());
+            }
+            return new EditorDelta(owner, DocumentStateDelta.Create(before.Document, after.Document),
+                ink ?? InkStrokeDelta.Empty, assets);
+        }
+
+        public void Apply(NoteDocument document) => ApplyCore(document, forward: true);
+        public void Revert(NoteDocument document) => ApplyCore(document, forward: false);
+
+        private void ApplyCore(NoteDocument document, bool forward)
+        {
+            if (forward) Document.Apply(document); else Document.Revert(document);
+            if (forward) Ink.Apply(_owner.Board.Strokes); else Ink.Revert(_owner.Board.Strokes);
+            foreach (var pair in _assets)
+            {
+                byte[]? value = forward ? pair.Value.After : pair.Value.Before;
+                if (value is null) _owner._embeddedAssets.Remove(pair.Key);
+                else _owner._embeddedAssets[pair.Key] = value.ToArray();
+            }
+        }
+    }
 
     public MainWindow()
     {
         App.TraceStartup("MainWindow constructor begin");
+        _noteStore = new LocalNoteStore();
+        _notes = new NoteService(_noteStore);
+        _noteStore.NoteRecovered += (_, notice) => Dispatcher.BeginInvoke(() =>
+        {
+            _viewModel.StatusText = "Recovered the notebook from its last known-good backup";
+            MessageBox.Show(this,
+                "MathNote found damage in this notebook and restored the newest valid backup. " +
+                "The damaged package was kept separately for diagnosis; no other notebook was changed.",
+                "Notebook recovered", MessageBoxButton.OK, MessageBoxImage.Information);
+        });
         InitializeComponent();
         App.TraceStartup("InitializeComponent complete");
+        InitializePhase9Experience();
         DataContext = _viewModel;
         BoardHost.RenderTransform = _scale;
         Board.Strokes.StrokesChanged += OnStrokesChanged;
@@ -179,8 +269,9 @@ public partial class MainWindow : Window
         {
             if (!args.InkWasErased) EraseGeometryAt(args.Position);
         };
-        Board.SelectionMoved += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
-        Board.SelectionResized += (_, _) => { UpdateInkSelectionHandles(); RecordChange(); };
+        Board.SelectionMoving += (_, _) => CaptureInkSelectionBeforeEdit();
+        Board.SelectionMoved += (_, _) => FinishInkSelectionEdit();
+        Board.SelectionResized += (_, _) => FinishInkSelectionEdit();
         Board.SelectionResizing += Board_SelectionResizing;
         Board.SelectionChanged += Board_SelectionChanged;
         _autosave.Tick += async (_, _) =>
@@ -194,6 +285,7 @@ public partial class MainWindow : Window
         };
         _animationTimer.Tick += (_, _) => AdvanceGeometryAnimation();
         _animationTimer.Start();
+        _zoomAnimationTimer.Tick += ZoomAnimation_Tick;
         _scrollAnimationTimer.Tick += SmoothScroll_Tick;
         _toolHintTimer.Tick += (_, _) =>
         {
@@ -206,6 +298,7 @@ public partial class MainWindow : Window
             _zoomGestureActive = false;
             RenderOptions.SetBitmapScalingMode(BoardHost, BitmapScalingMode.HighQuality);
             RefreshPageList(CurrentPageIndex());
+            UpdateContextualFloatingBar();
         };
         LoadInkPreferences();
         ApplyDefaultToolbarWorkspace();
@@ -222,16 +315,29 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _autosave.Stop();
+        _groupHoverTimer.Stop();
+        _animationTimer.Stop();
+        _zoomAnimationTimer.Stop();
         _zoomIdleTimer.Stop();
         _scrollAnimationTimer.Stop();
         _toolHintTimer.Stop();
+        ClearPdfBackgroundCache();
+        _embeddedAssets.Clear();
         _windowSource?.RemoveHook(WindowMessageHook);
         _windowSource = null;
+        ThemeService.ThemeChanged -= ThemeService_ThemeChanged;
         base.OnClosed(e);
     }
 
     private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (message == WmGetMinMaxInfo)
+        {
+            ConstrainMaximizedWindowToWorkArea(hwnd, lParam);
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (message != WmMouseHWheel) return IntPtr.Zero;
 
         short delta = unchecked((short)(wParam.ToInt64() >> 16));
@@ -251,7 +357,71 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private static double CalibratedScrollDistance(int delta, ref long previousEventAt)
+    // WindowStyle=None normally maximizes to the monitor bounds and can cover
+    // the Windows taskbar. Keep the custom title bar while respecting the work
+    // area of whichever monitor currently contains the window.
+    private static void ConstrainMaximizedWindowToWorkArea(IntPtr hwnd, IntPtr lParam)
+    {
+        IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        if (monitor == IntPtr.Zero) return;
+
+        var monitorInfo = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref monitorInfo)) return;
+
+        MinMaxInfo minMax = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        RectInt work = monitorInfo.WorkArea;
+        RectInt bounds = monitorInfo.MonitorArea;
+        minMax.MaxPosition.X = work.Left - bounds.Left;
+        minMax.MaxPosition.Y = work.Top - bounds.Top;
+        minMax.MaxSize.X = work.Right - work.Left;
+        minMax.MaxSize.Y = work.Bottom - work.Top;
+        minMax.MaxTrackSize = minMax.MaxSize;
+        Marshal.StructureToPtr(minMax, lParam, false);
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo monitorInfo);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PointInt
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RectInt
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public PointInt Reserved;
+        public PointInt MaxSize;
+        public PointInt MaxPosition;
+        public PointInt MinTrackSize;
+        public PointInt MaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public RectInt MonitorArea;
+        public RectInt WorkArea;
+        public uint Flags;
+    }
+
+    private double CalibratedScrollDistance(int delta, ref long previousEventAt)
     {
         long now = Environment.TickCount64;
         long elapsed = previousEventAt == 0 ? long.MaxValue : now - previousEventAt;
@@ -262,13 +432,22 @@ public partial class MainWindow : Window
         // touchpads report smaller deltas or a dense burst of wheel messages.
         // Give the wheel a useful page-reading step while damping touchpad bursts.
         bool precisionGesture = magnitude < 120 || magnitude % 120 != 0 || elapsed < 55;
-        return precisionGesture
-            ? delta * 0.24
-            : System.Math.Sign(delta) * 150 * System.Math.Max(1, magnitude / 120d);
+        double distance = precisionGesture
+            ? delta * 0.24 * _uiPreferences.PrecisionTouchpadSpeed
+            : System.Math.Sign(delta) * 150 * System.Math.Max(1, magnitude / 120d) * _uiPreferences.MouseWheelSpeed;
+        return distance;
     }
 
     private void QueueBoardSmoothScroll(double horizontalDelta, double verticalDelta)
     {
+        if (!_uiPreferences.SmoothScrolling)
+        {
+            BoardScroller.ScrollToHorizontalOffset(System.Math.Clamp(
+                BoardScroller.HorizontalOffset + horizontalDelta, 0, BoardScroller.ScrollableWidth));
+            BoardScroller.ScrollToVerticalOffset(System.Math.Clamp(
+                BoardScroller.VerticalOffset + verticalDelta, 0, BoardScroller.ScrollableHeight));
+            return;
+        }
         if (!_smoothScrollActive)
         {
             _smoothHorizontalTarget = BoardScroller.HorizontalOffset;
@@ -291,7 +470,7 @@ public partial class MainWindow : Window
 
     private void SmoothScroll_Tick(object? sender, EventArgs e)
     {
-        const double response = 0.38;
+        double response = _uiPreferences.ScrollSmoothing;
         double horizontal = BoardScroller.HorizontalOffset;
         double vertical = BoardScroller.VerticalOffset;
         double horizontalRemaining = _smoothHorizontalTarget - horizontal;
@@ -329,6 +508,7 @@ public partial class MainWindow : Window
         try
         {
             _document = package.Document;
+            _revision = System.Math.Max(0, _document.Revision);
             _document.Points ??= new List<GeometryPoint>();
             _document.Geometry ??= new List<GeometryItem>();
             _document.Graphs ??= new List<GraphWidget>();
@@ -368,6 +548,8 @@ public partial class MainWindow : Window
                 image.Width = System.Math.Clamp(image.Width, 40, PageWidth);
                 image.Height = System.Math.Clamp(image.Height, 40, 1000);
                 image.Opacity = System.Math.Clamp(image.Opacity, 0.1, 1);
+                image.RotationDegrees = double.IsFinite(image.RotationDegrees)
+                    ? ((image.RotationDegrees % 360) + 360) % 360 : 0;
                 image.CropLeft = double.IsFinite(image.CropLeft) ? System.Math.Clamp(image.CropLeft, 0, 0.98) : 0;
                 image.CropTop = double.IsFinite(image.CropTop) ? System.Math.Clamp(image.CropTop, 0, 0.98) : 0;
                 image.CropRight = double.IsFinite(image.CropRight) ? System.Math.Clamp(image.CropRight, 0, 0.98) : 0;
@@ -555,11 +737,14 @@ public partial class MainWindow : Window
             _transformSourceItemId = null;
             RenderNotebook();
             RefreshObjectList();
-            _undo.Clear();
-            _redo.Clear();
+            _commandExecutor.Clear();
             _lastSnapshot = Capture();
             _dirty = migrated || paperMigrated || pageLayoutMigrated || polygonEdgesMigrated || pointStylesMigrated;
-            if (_dirty) _revision++;
+            if (_dirty)
+            {
+                _revision++;
+                _document.Revision = _revision;
+            }
             ApplyDefaultToolbarWorkspace();
             BoardScroller.ScrollToVerticalOffset(0);
             _lastBoardVerticalOffset = 0;
@@ -586,7 +771,11 @@ public partial class MainWindow : Window
     {
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
         Board.Strokes = collection;
-        foreach (Stroke stroke in Board.Strokes) AssignStrokePage(stroke);
+        foreach (Stroke stroke in Board.Strokes)
+        {
+            AssignStrokePage(stroke);
+            InkStrokeDelta.EnsureStableId(stroke);
+        }
         Board.Strokes.StrokesChanged += OnStrokesChanged;
         RefreshPdfContrastInk();
     }
@@ -619,67 +808,131 @@ public partial class MainWindow : Window
     }
 
     private CanvasSnapshot Capture() => new(
-        InkBinarySerializer.Serialize(Board.Strokes),
         GeometryDocumentState.Capture(_document ?? throw new InvalidOperationException("No notebook is open.")),
         _embeddedAssets.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase));
 
-    private void Apply(CanvasSnapshot snapshot)
+    private void FinishHistoryApply()
     {
         if (_document is null) return;
-        _restoring = true;
-        try
-        {
-            SetStrokes(InkBinarySerializer.Deserialize(snapshot.Ink));
-            snapshot.Document.Restore(_document);
-            _embeddedAssets = snapshot.Assets.ToDictionary(
-                pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
-            ClearPdfBackgroundCache();
-            TitleBox.Text = _document.Title;
-            _pendingPoints.Clear();
-            _pendingItems.Clear();
-            ClearGeometrySelection();
-            RenderNotebook();
-        }
-        finally { _restoring = false; }
+        foreach (Stroke stroke in Board.Strokes) AssignStrokePage(stroke);
+        ClearPdfBackgroundCache();
+        TitleBox.Text = _document.Title;
+        _pendingPoints.Clear();
+        _pendingItems.Clear();
+        ClearGeometrySelection();
+        RenderNotebook();
         _lastSnapshot = Capture();
-        MarkDirty();
+        _revision = _document.Revision;
+        _dirty = true;
+        _viewModel.StatusText = "Changes pending â€¢ autosave every 20 seconds";
     }
 
     private void OnStrokesChanged(object? sender, StrokeCollectionChangedEventArgs e)
     {
-        foreach (Stroke stroke in e.Added) AssignStrokePage(stroke);
+        foreach (Stroke stroke in e.Added)
+        {
+            AssignStrokePage(stroke);
+            if (e.Removed.Count > 0) InkStrokeDelta.AssignNewStableId(stroke);
+            else InkStrokeDelta.EnsureStableId(stroke);
+        }
         RefreshPdfContrastInk();
+        if (_restoring) return;
         if (_regionEraseGesture)
         {
             _regionEraseChanged = true;
+            _pendingInkAdded.AddRange(e.Added.Select(stroke => stroke.Clone()));
+            _pendingInkRemoved.AddRange(e.Removed.Select(stroke => stroke.Clone()));
             return;
         }
-        RecordChange();
+        RecordChange(InkStrokeDelta.Create(e.Added, e.Removed));
     }
 
-    private void RecordChange()
+    private void RecordChange(InkStrokeDelta? inkDelta = null)
     {
         if (_restoring || _document is null) return;
+        if (_queuedInkAdded.Count > 0 || _queuedInkRemoved.Count > 0)
+        {
+            IEnumerable<Stroke> added = _queuedInkAdded;
+            IEnumerable<Stroke> removed = _queuedInkRemoved;
+            if (inkDelta is not null)
+            {
+                added = added.Concat(inkDelta.AddedStrokes);
+                removed = removed.Concat(inkDelta.RemovedStrokes);
+            }
+            inkDelta = InkStrokeDelta.Create(added, removed);
+            _queuedInkAdded.Clear();
+            _queuedInkRemoved.Clear();
+        }
+        CanvasSnapshot current = Capture();
+        bool changed = false;
         if (_lastSnapshot is not null)
         {
-            _undo.Push(_lastSnapshot);
-            if (_undo.Count > 60)
+            EditorDelta delta = EditorDelta.Create(this, _lastSnapshot, current, inkDelta);
+            if (!delta.IsEmpty)
             {
-                var snapshots = _undo.ToArray();
-                _undo.Clear();
-                for (int i = 59; i >= 0; i--) _undo.Push(snapshots[i]);
+                try { GeometryDocumentIntegrity.ValidateOrThrow(_document); }
+                catch (InvalidDataException exception)
+                {
+                    _restoring = true;
+                    try { delta.Revert(_document); }
+                    finally { _restoring = false; }
+                    _lastSnapshot = Capture();
+                    RenderNotebook();
+                    _viewModel.StatusText = $"Edit cancelled: {exception.Message}";
+                    return;
+                }
+                changed = true;
+                _commandExecutor.RecordApplied(delta);
             }
         }
-        _redo.Clear();
-        _lastSnapshot = Capture();
+        _lastSnapshot = current;
+        if (!changed) return;
         RefreshObjectList();
         MarkDirty();
+    }
+
+    private void QueueInkReplacement(IEnumerable<Stroke> before, IEnumerable<Stroke> after)
+    {
+        _queuedInkRemoved.AddRange(before.Select(stroke => stroke.Clone()));
+        _queuedInkAdded.AddRange(after.Select(stroke => stroke.Clone()));
+    }
+
+    private void QueueInkRemoval(IEnumerable<Stroke> removed) =>
+        _queuedInkRemoved.AddRange(removed.Select(stroke => stroke.Clone()));
+
+    private void CaptureInkSelectionBeforeEdit()
+    {
+        if (_restoring || _inkSelectionBeforeEdit is not null) return;
+        StrokeCollection selected = Board.GetSelectedStrokes();
+        if (selected.Count > 0)
+            _inkSelectionBeforeEdit = selected.Select(stroke => stroke.Clone()).ToList();
+    }
+
+    private void FinishInkSelectionEdit()
+    {
+        UpdateInkSelectionHandles();
+        UpdateContextualFloatingBar();
+        if (_inkSelectionBeforeEdit is null) return;
+        InkStrokeDelta delta = InkStrokeDelta.Replacement(
+            _inkSelectionBeforeEdit, Board.GetSelectedStrokes());
+        _inkSelectionBeforeEdit = null;
+        RecordChange(delta);
+    }
+
+    private void FinishRegionEraseHistory()
+    {
+        if (_regionEraseChanged)
+            RecordChange(InkStrokeDelta.Create(_pendingInkAdded, _pendingInkRemoved));
+        _pendingInkAdded.Clear();
+        _pendingInkRemoved.Clear();
+        _regionEraseChanged = false;
     }
 
     private void MarkDirty()
     {
         if (_restoring || _document is null) return;
         _revision++;
+        _document.Revision = _revision;
         _dirty = true;
         _viewModel.StatusText = "Changes pending • autosave every 20 seconds";
     }
@@ -688,14 +941,21 @@ public partial class MainWindow : Window
     {
         if (_document is null || !_dirty || _saving) return;
         _saving = true;
-        int version = _revision;
+        long version = _revision;
         try
         {
             _document.Title = string.IsNullOrWhiteSpace(TitleBox.Text)
                 ? "Untitled notebook" : TitleBox.Text.Trim();
-            _document.UpdatedUtc = DateTimeOffset.UtcNow;
-            await _notes.SaveAsync(new NotePackage(
-                _document, InkBinarySerializer.Serialize(Board.Strokes), _embeddedAssets));
+            _document.Revision = version;
+            var frozenDocument = _document.Copy();
+            frozenDocument.UpdatedUtc = DateTimeOffset.UtcNow;
+            byte[] frozenInk = InkBinarySerializer.Serialize(Board.Strokes);
+            var frozenAssets = _embeddedAssets.ToDictionary(
+                pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+            _viewModel.StatusText = "Saving locally…";
+            await Task.Run(() => _notes.SaveAsync(
+                new NotePackage(frozenDocument, frozenInk, frozenAssets)));
+            if (_revision == version) _document.UpdatedUtc = frozenDocument.UpdatedUtc;
             _dirty = _revision != version;
             _viewModel.StatusText = _dirty ? "More changes to save" : "Saved locally";
         }
@@ -863,7 +1123,7 @@ public partial class MainWindow : Window
             Owner = this, Title = "Rename notebook", Content = panel,
             Width = 390, Height = 170, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false, Background = Brushes.White
+            ShowInTaskbar = false, Background = UiBrush("AppBackgroundBrush")
         };
         ok.Click += (_, _) =>
         {
@@ -1066,7 +1326,7 @@ public partial class MainWindow : Window
         };
         var error = new TextBlock
         {
-            Foreground = BrushOf("#B42318"), Margin = new Thickness(0, 7, 0, 0),
+            Foreground = UiBrush("DangerBrush"), Margin = new Thickness(0, 7, 0, 0),
             TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
         };
         selected.Checked += (_, _) => { input.IsEnabled = true; input.Focus(); input.SelectAll(); };
@@ -1082,7 +1342,7 @@ public partial class MainWindow : Window
         {
             Owner = this, Title = "Export PDF pages", Width = 440, Height = 315,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize, Background = Brushes.White
+            ResizeMode = ResizeMode.NoResize, Background = UiBrush("AppBackgroundBrush")
         };
         IReadOnlyList<int>? result = null;
         ok.Click += (_, _) =>
@@ -1115,7 +1375,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = "How to enter pages: 1,3-5 exports pages 1, 3, 4 and 5.\nYou can also enter a single page, for example 2.",
-            Foreground = BrushOf("#667085"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            Foreground = UiBrush("TextSecondaryBrush"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0)
         });
         root.Children.Add(error); root.Children.Add(buttons); dialog.Content = root;
@@ -1340,8 +1600,7 @@ public partial class MainWindow : Window
 
     private void SidebarToggle_Click(object sender, RoutedEventArgs e)
     {
-        _sidebarVisible = !_sidebarVisible;
-        SidebarColumn.Width = _sidebarVisible ? new GridLength(248) : new GridLength(0);
+        ToggleSidebar();
     }
 
     private void MinimizeWindow_Click(object sender, RoutedEventArgs e) =>
@@ -1368,9 +1627,8 @@ public partial class MainWindow : Window
 
     private void SetTool(ToolMode tool)
     {
-        if (_regionEraseChanged) RecordChange();
+        FinishRegionEraseHistory();
         _regionEraseGesture = false;
-        _regionEraseChanged = false;
         if (_graphEditMode) CloseGraphEditor(false);
         _selectedGraphId = null;
         _tool = tool;
@@ -1451,6 +1709,12 @@ public partial class MainWindow : Window
 
     private void UpdateToolHint(ToolMode tool)
     {
+        if (!_uiPreferences.ShowContextualGuidance)
+        {
+            _toolHintTimer.Stop();
+            ToolHint.Visibility = Visibility.Collapsed;
+            return;
+        }
         (string title, string body) = tool switch
         {
             ToolMode.Move => ("Select", "Click or drag an object. Ctrl/Shift-click builds a group; right-drag empty paper to box-select; right-click an object for actions."),
@@ -1534,8 +1798,9 @@ public partial class MainWindow : Window
         // Start in a distraction-free, width-fitted reading view. This is only
         // applied once per app session so switching notebooks does not discard
         // a zoom level or sidebar state deliberately chosen by the user.
-        _sidebarVisible = false;
-        SidebarColumn.Width = new GridLength(0);
+        _sidebarVisible = _uiPreferences.SidebarVisible;
+        _sidebarHiddenByResponsiveLayout = false;
+        ApplySidebarLayout();
         UpdateLayout();
         double viewportWidth = BoardScroller.ViewportWidth > 0
             ? BoardScroller.ViewportWidth
@@ -1551,9 +1816,15 @@ public partial class MainWindow : Window
     {
         static void SetState(Button button, bool selected)
         {
-            button.Background = BrushOf(selected ? "#E0E7FF" : "#F8FAFC");
-            button.BorderBrush = BrushOf(selected ? "#818CF8" : "#E2E8F0");
-            button.Foreground = BrushOf(selected ? "#3730A3" : "#111827");
+            button.SetResourceReference(
+                Control.BackgroundProperty,
+                selected ? "AccentSoftBrush" : "SurfaceSubtleBrush");
+            button.SetResourceReference(
+                Control.BorderBrushProperty,
+                selected ? "AccentPrimaryBrush" : "SurfaceBorderBrush");
+            button.SetResourceReference(
+                Control.ForegroundProperty,
+                selected ? "AccentPrimaryBrush" : "TextPrimaryBrush");
         }
 
         SetState(MoveGroupButton, _tool is ToolMode.Move or ToolMode.Delete);
@@ -1601,6 +1872,7 @@ public partial class MainWindow : Window
     private void Board_SelectionChanged(object? sender, EventArgs e)
     {
         UpdateInkSelectionHandles();
+        UpdateContextualFloatingBar();
         if (_tool != ToolMode.InkSelect) return;
         int count = Board.GetSelectedStrokes().Count;
         if (!_rearmingInkSelection)
@@ -1621,11 +1893,28 @@ public partial class MainWindow : Window
             // lasso behavior after an empty-paper click clears the selection.
             if (Board.IsMouseCaptured) Board.ReleaseMouseCapture();
             Board.EditingMode = InkCanvasEditingMode.None;
+            _nativeInkSelectionAdorner = null;
             Board.EditingMode = InkCanvasEditingMode.Select;
             Board.Focus();
             _inkSelectionNeedsRearm = false;
         }
         finally { _rearmingInkSelection = false; }
+    }
+
+    private void DismissInkSelection(bool rearm)
+    {
+        _inkSelectionBeforeEdit = null;
+        if (Board.GetSelectedStrokes().Count > 0)
+            Board.Select(new StrokeCollection());
+        InkSelectionOverlay.Children.Clear();
+        _inkResizeHandles.Clear();
+        _inkSelectionBorder = null;
+        _inkRotationStem = null;
+        _inkRotationHandle = null;
+        _contextualFloatingBar = null;
+        SetNativeInkSelectionChromeHidden(false);
+        _inkSelectionNeedsRearm = rearm && _tool == ToolMode.InkSelect;
+        if (_inkSelectionNeedsRearm) ScheduleInkSelectionRearm();
     }
 
     private void ScheduleInkSelectionRearm()
@@ -1640,6 +1929,7 @@ public partial class MainWindow : Window
 
     private void Board_SelectionResizing(object? sender, InkCanvasSelectionEditingEventArgs e)
     {
+        CaptureInkSelectionBeforeEdit();
         Rect oldBounds = e.OldRectangle;
         Rect proposed = e.NewRectangle;
         if (oldBounds.Width < 0.5 || oldBounds.Height < 0.5) return;
@@ -1815,6 +2105,7 @@ public partial class MainWindow : Window
         Point pointer = e.GetPosition(Board);
         _inkRotationLastAngle = System.Math.Atan2(pointer.Y - _inkRotationCenter.Y, pointer.X - _inkRotationCenter.X);
         _inkRotationStrokes = selected;
+        CaptureInkSelectionBeforeEdit();
         _inkRotating = true;
         handle.CaptureMouse();
         e.Handled = true;
@@ -1850,8 +2141,7 @@ public partial class MainWindow : Window
         if (sender is UIElement element && element.IsMouseCaptured) element.ReleaseMouseCapture();
         _inkRotating = false;
         _inkRotationStrokes = null;
-        UpdateInkSelectionHandles();
-        RecordChange();
+        FinishInkSelectionEdit();
         e.Handled = true;
     }
 
@@ -1913,6 +2203,7 @@ public partial class MainWindow : Window
         _inkResizeLastScaleX = 1;
         _inkResizeLastScaleY = 1;
         _inkResizeStrokes = selected;
+        CaptureInkSelectionBeforeEdit();
         _inkHandleResizing = true;
         handle.CaptureMouse();
         e.Handled = true;
@@ -1975,8 +2266,12 @@ public partial class MainWindow : Window
         _inkResizeStrokes = null;
         _inkResizeLastScaleX = 1;
         _inkResizeLastScaleY = 1;
-        UpdateInkSelectionHandles();
-        if (changed) RecordChange();
+        if (changed) FinishInkSelectionEdit();
+        else
+        {
+            _inkSelectionBeforeEdit = null;
+            UpdateInkSelectionHandles();
+        }
         e.Handled = true;
     }
 
@@ -2003,8 +2298,12 @@ public partial class MainWindow : Window
             {
                 bool selected = string.Equals(button.Tag as string, activeHex,
                     StringComparison.OrdinalIgnoreCase);
-                button.BorderBrush = BrushOf(selected ? "#4F46E5" : "#E2E8F0");
-                button.Background = BrushOf(selected ? "#EEF2FF" : "#F8FAFC");
+                button.SetResourceReference(
+                    Control.BorderBrushProperty,
+                    selected ? "AccentPrimaryBrush" : "SurfaceBorderBrush");
+                button.SetResourceReference(
+                    Control.BackgroundProperty,
+                    selected ? "AccentSoftBrush" : "SurfaceSubtleBrush");
                 button.BorderThickness = new Thickness(selected ? 2 : 1);
             }
         }
@@ -2108,8 +2407,10 @@ public partial class MainWindow : Window
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
         try
         {
+            var beforeInk = content.Strokes.Select(stroke => stroke.Clone()).ToList();
             var transform = new Matrix(1, 0, 0, 1, 0, deltaY);
             foreach (var stroke in content.Strokes) stroke.Transform(transform, true);
+            QueueInkReplacement(beforeInk, content.Strokes);
         }
         finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
     }
@@ -2326,20 +2627,24 @@ public partial class MainWindow : Window
             _document.ImageWidgets.Add(copy);
         }
 
+        var duplicatedInk = new List<Stroke>();
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
         try
         {
             foreach (var stroke in source.Strokes)
             {
                 var copy = stroke.Clone();
+                InkStrokeDelta.AssignNewStableId(copy);
                 copy.Transform(new Matrix(1, 0, 0, 1, 0, span), true);
                 if (copy.ContainsPropertyData(StrokePageIdProperty))
                     copy.RemovePropertyData(StrokePageIdProperty);
                 AssignStrokePage(copy, insertAt);
                 Board.Strokes.Add(copy);
+                duplicatedInk.Add(copy);
             }
         }
         finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
+        _queuedInkAdded.AddRange(duplicatedInk.Select(stroke => stroke.Clone()));
 
         ClearGeometrySelection();
         RenderNotebook();
@@ -2385,6 +2690,7 @@ public partial class MainWindow : Window
         _autoPageAppendArmed = false;
         var pageContent = CapturePageContent(candidate => candidate == page);
         var laterContent = CapturePageContent(candidate => candidate > page);
+        QueueInkRemoval(pageContent.Strokes);
         Board.Strokes.StrokesChanged -= OnStrokesChanged;
         try
         {
@@ -2741,20 +3047,20 @@ public partial class MainWindow : Window
             Owner = this, Title = highlighter ? "Highlighter settings" : "Pen settings", Width = 470,
             Height = highlighter ? 500 : 680,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize, Background = Brushes.White
+            ResizeMode = ResizeMode.NoResize, Background = UiBrush("AppBackgroundBrush")
         };
         var root = new StackPanel { Margin = new Thickness(24) };
         root.Children.Add(new TextBlock
         {
             Text = highlighter ? "Highlighter" : "Pen",
-            FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
+            FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush")
         });
         root.Children.Add(new TextBlock
         {
             Text = highlighter
                 ? "Choose a stable translucent marker style. Changes save automatically."
                 : "Tune the pen for your handwriting and device. Changes save automatically.",
-            Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 3, 0, 18)
+            Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 3, 0, 18)
         });
         root.Children.Add(new TextBlock { Text = highlighter ? "Highlighter colour" : "Pen colour", FontWeight = FontWeights.SemiBold, FontSize = 14 });
         root.Children.Add(palette);
@@ -2771,7 +3077,7 @@ public partial class MainWindow : Window
             root.Children.Add(new TextBlock
             {
                 Text = "Soft responds sooner to a light hand; Firm needs more force. Pressure changes stroke width in real time.",
-                TextWrapping = TextWrapping.Wrap, Foreground = BrushOf("#64748B"),
+                TextWrapping = TextWrapping.Wrap, Foreground = UiBrush("TextSecondaryBrush"),
                 FontSize = 12, Margin = new Thickness(0, 7, 0, 10)
             });
             var testHeader = new Grid { Margin = new Thickness(0, 2, 0, 7) };
@@ -2798,7 +3104,7 @@ public partial class MainWindow : Window
             root.Children.Add(new TextBlock
             {
                 Text = "Native Windows pen packets bypass the WPF driver parser. Mouse remains uniform; pen pressure varies from thin to thick.",
-                Foreground = BrushOf("#94A3B8"), FontSize = 11, Margin = new Thickness(0, 6, 0, 0),
+                Foreground = UiBrush("TextMutedBrush"), FontSize = 11, Margin = new Thickness(0, 6, 0, 0),
                 TextWrapping = TextWrapping.Wrap
             });
         }
@@ -2815,16 +3121,22 @@ public partial class MainWindow : Window
 
     private void Undo()
     {
-        if (_undo.Count == 0) return;
-        _redo.Push(Capture());
-        Apply(_undo.Pop());
+        if (_document is null) return;
+        _restoring = true;
+        bool changed;
+        try { changed = _commandExecutor.Undo(_document); }
+        finally { _restoring = false; }
+        if (changed) FinishHistoryApply();
     }
 
     private void Redo()
     {
-        if (_redo.Count == 0) return;
-        _undo.Push(Capture());
-        Apply(_redo.Pop());
+        if (_document is null) return;
+        _restoring = true;
+        bool changed;
+        try { changed = _commandExecutor.Redo(_document); }
+        finally { _restoring = false; }
+        if (changed) FinishHistoryApply();
     }
 
     private void ZoomIn_Click(object sender, RoutedEventArgs e) =>
@@ -2862,14 +3174,54 @@ public partial class MainWindow : Window
 
     private void SetZoom(double value, Point boardAnchor, Point viewportAnchor)
     {
+        _zoomAnimationTimer.Stop();
         value = System.Math.Clamp(value, 0.25, 2.5);
+        _zoomTarget = value;
+        UpdateZoomReadout(value);
+        ApplyZoomFrame(value, boardAnchor, viewportAnchor);
+        BeginZoomGesture();
+        _zoomIdleTimer.Start();
+    }
+
+    private void QueuePointerZoom(double value, Point boardAnchor, Point viewportAnchor)
+    {
+        value = System.Math.Clamp(value, 0.25, 2.5);
+        if (System.Math.Abs(value - _zoomTarget) < 0.0001) return;
+        _zoomTarget = value;
+        _zoomBoardAnchor = boardAnchor;
+        _zoomViewportAnchor = viewportAnchor;
+        UpdateZoomReadout(value);
+        BeginZoomGesture();
+        _zoomIdleTimer.Stop();
+        _zoomAnimationTimer.Start();
+    }
+
+    private void ZoomAnimation_Tick(object? sender, EventArgs e)
+    {
+        double current = System.Math.Max(0.0001, _scale.ScaleX);
+        double remaining = _zoomTarget - current;
+        double next = System.Math.Abs(remaining) < 0.0005
+            ? _zoomTarget
+            : current + remaining * 0.34;
+        ApplyZoomFrame(next, _zoomBoardAnchor, _zoomViewportAnchor);
+        if (next != _zoomTarget) return;
+
+        _zoomAnimationTimer.Stop();
+        _zoomIdleTimer.Stop();
+        _zoomIdleTimer.Start();
+    }
+
+    private void UpdateZoomReadout(double value)
+    {
         string zoomText = $"{value:P0}";
         _viewModel.ZoomText = zoomText;
         if (ZoomPercentBox is not null && !ZoomPercentBox.IsKeyboardFocusWithin)
             ZoomPercentBox.Text = zoomText;
-        if (System.Math.Abs(value - _zoomTarget) < 0.0001) return;
+    }
 
-        _zoomTarget = value;
+    private void ApplyZoomFrame(double value, Point boardAnchor, Point viewportAnchor)
+    {
+        if (System.Math.Abs(value - _scale.ScaleX) < 0.00001) return;
         _scale.ScaleX = value;
         _scale.ScaleY = value;
         UpdateBoardScrollExtent(value);
@@ -2878,11 +3230,13 @@ public partial class MainWindow : Window
             BoardHost.Margin.Left + boardAnchor.X * value - viewportAnchor.X);
         BoardScroller.ScrollToVerticalOffset(
             BoardHost.Margin.Top + boardAnchor.Y * value - viewportAnchor.Y);
+    }
 
+    private void BeginZoomGesture()
+    {
         _zoomGestureActive = true;
         RenderOptions.SetBitmapScalingMode(BoardHost, BitmapScalingMode.LowQuality);
         _zoomIdleTimer.Stop();
-        _zoomIdleTimer.Start();
     }
 
     private void UpdateBoardScrollExtent(double? requestedScale = null)
@@ -2968,8 +3322,8 @@ public partial class MainWindow : Window
         if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             Point viewportAnchor = e.GetPosition(BoardScroller);
-            double factor = System.Math.Exp(e.Delta * 0.0008);
-            SetZoom(_zoomTarget * factor, position, viewportAnchor);
+            double factor = System.Math.Exp(e.Delta * 0.00055);
+            QueuePointerZoom(_zoomTarget * factor, position, viewportAnchor);
             e.Handled = true;
             return;
         }
@@ -2986,16 +3340,17 @@ public partial class MainWindow : Window
         if (_restoring || _document is null || e.ViewportHeight <= 0) return;
         int visiblePage = CurrentPageIndex();
         RefreshPageList(visiblePage);
+        MaterializedPageWindow nextWindow = CalculateMaterializedPageWindow();
+        bool pageWindowChanged = nextWindow != _materializedPages;
         if (_forcedPdfBackgroundPage is null && !_pdfViewportRefreshPending &&
-            System.Math.Abs(visiblePage - _pdfBackgroundWindowCenter) > 1 &&
-            _document.Pages.Any(page => page.HasPdfBackground))
+            pageWindowChanged)
         {
             _pdfViewportRefreshPending = true;
             Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
                 _pdfViewportRefreshPending = false;
                 if (_document is not null && _forcedPdfBackgroundPage is null)
-                    RenderNotebook();
+                    RenderMaterializedPageDiff(CalculateMaterializedPageWindow());
             });
         }
         double previousOffset = _lastBoardVerticalOffset;
@@ -3027,9 +3382,13 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        bool penShortcutOverCanvas = Board.IsMouseOver || Board.IsStylusOver;
-        if (Keyboard.Modifiers == ModifierKeys.None && (e.Key is Key.B or Key.E) &&
-            (penShortcutOverCanvas || Keyboard.FocusedElement is not TextBoxBase))
+        if (HandlePhase9Shortcut(e))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.FocusedElement is not TextBoxBase &&
+            Keyboard.Modifiers == ModifierKeys.None && (e.Key is Key.B or Key.E))
         {
             SetTool(e.Key == Key.E ? ToolMode.Eraser : ToolMode.Pen);
             Board.Focus();
@@ -3051,8 +3410,15 @@ public partial class MainWindow : Window
             _marqueeSelecting = false;
             _marqueeVisual = null;
             if (Board.IsMouseCaptured) Board.ReleaseMouseCapture();
+            if (Board.GetSelectedStrokes().Count > 0) Board.Select(new StrokeCollection());
             ClearGeometrySelection();
+            _selectedGraphId = null;
+            _selectedGraphExpressionId = null;
+            _selectedGraphAnalysisId = null;
+            _selectedThreeDId = null;
+            _selectedStatisticsId = null;
             RenderNotebook();
+            e.Handled = true;
             return;
         }
         if (e.Key is Key.Delete or Key.Back && Keyboard.FocusedElement is not TextBoxBase)
@@ -3076,12 +3442,13 @@ public partial class MainWindow : Window
         {
             if (e.Key == Key.Z) { Undo(); e.Handled = true; }
             if (e.Key == Key.Y) { Redo(); e.Handled = true; }
-            if (e.Key == Key.D) { DuplicateSelected(); e.Handled = true; }
+            if (e.Key == Key.D) { DuplicateContextualSelection(); e.Handled = true; }
         }
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        PersistWindowPreferences();
         if (_closing || !_dirty) return;
         e.Cancel = true;
         await Safely(SaveCurrentAsync);

@@ -3,35 +3,33 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:local="clr-namespace:MathNote.Desktop"
-        Title="MathNote" Width="1180" Height="640"
-        MinWidth="980" MinHeight="640" WindowStartupLocation="CenterScreen"
-        Background="#F6F7FB" FontFamily="Segoe UI Variable Text, Segoe UI"
+        Title="MathNote" Width="1180" Height="720"
+        MinWidth="760" MinHeight="560" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource AppBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
         Icon="/MathNote;component/Assets/Icons/App/mathnote-256.png"
         WindowStyle="None" ResizeMode="CanResize" UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         Loaded="Window_Loaded" Closing="Window_Closing"
-        StateChanged="Window_StateChanged"
-        PreviewKeyDown="Window_PreviewKeyDown">
+        StateChanged="Window_StateChanged" SizeChanged="Window_SizeChanged"
+        DpiChanged="Window_DpiChanged"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        AutomationProperties.AutomationId="MathNoteMainWindow">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="54" ResizeBorderThickness="8"
                             CornerRadius="12" GlassFrameThickness="0"
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
-        <SolidColorBrush x:Key="BlueBrush" Color="#4F46E5" />
-        <SolidColorBrush x:Key="TextBrush" Color="#111827" />
-        <SolidColorBrush x:Key="MutedBrush" Color="#667085" />
-        <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
-        <SolidColorBrush x:Key="CanvasChromeBrush" Color="#E9EDF4" />
-
         <Style x:Key="RoundedButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="36" />
             <Setter Property="MinWidth" Value="36" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Margin" Value="3,2" />
-            <Setter Property="Background" Value="#F8FAFC" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-            <Setter Property="BorderBrush" Value="#E2E8F0" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource AccessibleFocusStyle}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -46,11 +44,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#EEF2FF" />
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="#C7D2FE" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#E0E7FF" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentBorderBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Chrome" Property="Opacity" Value="0.45" />
@@ -72,9 +70,9 @@
             <Setter Property="MinWidth" Value="96" />
             <Setter Property="Padding" Value="18,0" />
             <Setter Property="Margin" Value="8,0,0,0" />
-            <Setter Property="Background" Value="#4F46E5" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="BorderBrush" Value="#4F46E5" />
+            <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentTextBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
@@ -90,10 +88,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#4338CA" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#3730A3" />
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentPressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -123,11 +121,12 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#475467" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontFamily" Value="Segoe Fluent Icons" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource AccessibleFocusStyle}" />
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -138,10 +137,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CaptionChrome" Property="Background" Value="#EEF2F6" />
+                                <Setter TargetName="CaptionChrome" Property="Background" Value="{DynamicResource SurfaceMutedBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="CaptionChrome" Property="Background" Value="#E2E8F0" />
+                                <Setter TargetName="CaptionChrome" Property="Background" Value="{DynamicResource SurfaceBorderBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -159,7 +158,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CaptionChrome" Property="Background" Value="#E5484D" />
+                                <Setter TargetName="CaptionChrome" Property="Background" Value="{DynamicResource DangerHoverBrush}" />
                                 <Setter Property="Foreground" Value="White" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
@@ -180,7 +179,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ContextMenu">
-                        <Border Background="White" BorderBrush="#DCE3EC" BorderThickness="1"
+                        <Border Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1"
                                 CornerRadius="14" Padding="7" Margin="0,6,0,0">
                             <Border.Effect>
                                 <DropShadowEffect Color="#1F2937" BlurRadius="18" ShadowDepth="4" Opacity="0.14" />
@@ -194,7 +193,7 @@
 
         <Style TargetType="MenuItem">
             <EventSetter Event="PreviewStylusUp" Handler="ToolbarMenuItem_PreviewStylusUp" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -207,22 +206,32 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="30" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="18" />
+                                        <ColumnDefinition Width="24" />
                                     </Grid.ColumnDefinitions>
                                     <ContentPresenter Grid.Column="0" Content="{TemplateBinding Icon}"
                                                       HorizontalAlignment="Left" VerticalAlignment="Center" />
                                     <ContentPresenter Grid.Column="1" ContentSource="Header"
                                                       VerticalAlignment="Center" RecognizesAccessKey="True" />
                                     <TextBlock x:Name="SubmenuArrow" Grid.Column="2" Text="›" FontSize="21"
-                                               Foreground="#64748B" HorizontalAlignment="Right"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"
                                                VerticalAlignment="Center" Visibility="Collapsed" />
+                                    <Border x:Name="ToggleChrome" Grid.Column="2" Width="18" Height="18"
+                                            CornerRadius="4" Visibility="Collapsed"
+                                            Background="{DynamicResource SurfaceElevatedBrush}"
+                                            BorderBrush="{DynamicResource SurfaceBorderStrongBrush}" BorderThickness="1.5"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Path x:Name="ToggleCheckMark" Visibility="Collapsed" Width="10" Height="8"
+                                              Stretch="Fill" Stroke="{DynamicResource OnAccentTextBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Data="M 0 4 L 3.5 8 L 10 0" />
+                                    </Border>
                                 </Grid>
                             </Border>
                             <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding ElementName=ItemBorder}"
                                    IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
                                    AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
                                    HorizontalOffset="-5">
-                                <Border Background="White" BorderBrush="#DCE3EC" BorderThickness="1"
+                                <Border Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1"
                                         CornerRadius="12" Padding="7" Margin="5,0,0,0">
                                     <Border.Effect>
                                         <DropShadowEffect Color="#1F2937" BlurRadius="18" ShadowDepth="4" Opacity="0.14" />
@@ -238,7 +247,15 @@
                                 <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="#EEF2FF" />
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsCheckable" Value="True">
+                                <Setter TargetName="ToggleChrome" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ToggleChrome" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                <Setter TargetName="ToggleChrome" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                <Setter TargetName="ToggleCheckMark" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="ItemBorder" Property="Opacity" Value="0.42" />
@@ -250,9 +267,10 @@
         </Style>
 
         <Style TargetType="TextBox">
-            <Setter Property="BorderBrush" Value="#D8DEE8" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="Padding" Value="8,5" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
@@ -270,10 +288,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="NoteCard" Property="Background" Value="#EEF2F7" />
+                                <Setter TargetName="NoteCard" Property="Background" Value="{DynamicResource SurfaceMutedBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="NoteCard" Property="Background" Value="#DBEAFE" />
+                                <Setter TargetName="NoteCard" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -289,7 +308,8 @@
             <RowDefinition Height="32" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#FCFCFD" BorderBrush="#E4E7EC" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="0,0,0,1"
+                AutomationProperties.AutomationId="WindowCommandBar">
             <Grid Margin="8,0,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -304,22 +324,26 @@
                             Content="{local:ToolIcon Key=sidebar, Size=21}"
                             Background="Transparent" BorderThickness="0"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                            ToolTip="Show or hide notebooks" Click="SidebarToggle_Click" />
+                            ToolTip="Show or hide notebooks (Ctrl+B)" AutomationProperties.Name="Show or hide notebook sidebar"
+                            AutomationProperties.AutomationId="SidebarToggleButton"
+                            Click="SidebarToggle_Click" />
                     <Border Width="30" Height="30" CornerRadius="8" Background="Transparent" Margin="7,0,8,0"
                             ClipToBounds="True">
                         <Image Source="/MathNote;component/Assets/Icons/App/mathnote-32.png" Stretch="Uniform"
                                RenderOptions.BitmapScalingMode="HighQuality" />
                     </Border>
                     <TextBlock Text="MathNote" FontSize="18" FontWeight="Bold"
-                               Foreground="#1F2937" VerticalAlignment="Center" Margin="0,0,18,0" />
+                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,18,0" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource IconButtonStyle}"
                             Content="{local:ToolIcon Key=save, Size=21}" ToolTip="Save (Ctrl+S)"
+                            AutomationProperties.AutomationId="SaveNotebookButton"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True"
                             Click="Save_Click" />
                     <Button Style="{StaticResource RoundedButtonStyle}" Content="File  ▾"
+                            AutomationProperties.AutomationId="FileMenuButton"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True"
                             MouseEnter="ToolGroup_MouseEnter" Click="ToolGroup_Click">
                         <Button.ContextMenu>
@@ -335,6 +359,13 @@
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
+                    <Button Style="{StaticResource IconButtonStyle}"
+                            Content="{local:ToolIcon Key=settings, Size=21}"
+                            ToolTip="Settings (Ctrl+,)"
+                            AutomationProperties.Name="Open settings"
+                            AutomationProperties.AutomationId="SettingsButton"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                            Click="Settings_Click" />
                 </StackPanel>
 
                 <Grid Grid.Column="2" Margin="24,0,14,0" VerticalAlignment="Center"
@@ -344,25 +375,27 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="TitleBox" Grid.Column="0" MaxLength="120" Height="34"
+                             AutomationProperties.AutomationId="NotebookTitleBox"
+                             AutomationProperties.Name="Notebook title"
                              FontSize="14" FontWeight="SemiBold" TextAlignment="Center"
-                             Background="White" BorderBrush="#D9E0EA" BorderThickness="1"
+                             Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1"
                              Padding="10,3" ToolTip="Click to rename this notebook"
                              shell:WindowChrome.IsHitTestVisibleInChrome="True"
                              TextChanged="TitleBox_TextChanged" LostFocus="TitleBox_LostFocus"
                              KeyDown="TitleBox_KeyDown" />
-                    <Border Grid.Column="1" Background="#F1F5F9" BorderBrush="#DDE5EE"
+                    <Border Grid.Column="1" Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}"
                             BorderThickness="1" CornerRadius="11" Padding="11,7" Margin="8,0,0,0"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="PageIndicatorText" Text="Page 1 / 1"
-                                   Foreground="#475569" FontSize="11" FontWeight="SemiBold" />
+                                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" />
                     </Border>
                 </Grid>
 
-                <Border Grid.Column="3" Background="#ECFDF3" CornerRadius="12" Padding="9,5"
+                <Border Grid.Column="3" Background="{DynamicResource SuccessSoftBrush}" CornerRadius="12" Padding="9,5"
                         Margin="8,0,8,0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Width="7" Height="7" Fill="#12B76A" Margin="0,0,6,0" />
-                        <TextBlock Text="OFFLINE" Foreground="#027A48" FontSize="11"
+                        <TextBlock Text="OFFLINE" Foreground="{DynamicResource SuccessBrush}" FontSize="11"
                                    FontWeight="SemiBold" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
@@ -386,10 +419,12 @@
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarColumn" Width="0" />
+                <ColumnDefinition x:Name="SidebarSplitterColumn" Width="0" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#E4E7EC"
+            <Border Grid.Column="0" Background="{DynamicResource SurfaceSubtleBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                    AutomationProperties.AutomationId="NotebookSidebar"
                     BorderThickness="0,0,1,0" Padding="14,15">
                 <DockPanel>
                     <Grid DockPanel.Dock="Top" Margin="3,0,3,10">
@@ -398,11 +433,11 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Border Grid.Column="0" Height="34" Margin="0,0,6,0"
-                                Background="White" BorderBrush="#D8DEE8" BorderThickness="1"
+                                Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1"
                                 CornerRadius="9">
                             <Grid>
                                 <TextBlock Text="⌕  Search notes" Margin="9,0" VerticalAlignment="Center"
-                                           Foreground="#98A2B3" FontSize="11" IsHitTestVisible="False">
+                                           Foreground="{DynamicResource TextMutedBrush}" FontSize="11" IsHitTestVisible="False">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -430,7 +465,7 @@
                         </Button>
                     </Grid>
                     <Button DockPanel.Dock="Bottom" Style="{StaticResource RoundedButtonStyle}"
-                            Content="Delete notebook" Foreground="#B91C1C" Margin="2,10,2,2"
+                            Content="Delete notebook" Foreground="{DynamicResource DangerBrush}" Margin="2,10,2,2"
                             Click="Delete_Click" />
                     <Grid>
                         <Grid.RowDefinitions>
@@ -441,6 +476,7 @@
                             <RowDefinition Height="2*" MinHeight="130" />
                         </Grid.RowDefinitions>
                         <ListBox x:Name="NoteList" ItemsSource="{Binding Notes}"
+                                 AutomationProperties.AutomationId="NotebookList"
                                  SelectionChanged="NoteList_SelectionChanged"
                                  BorderThickness="0" Background="Transparent"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -453,9 +489,9 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding UpdatedHanoiText}"
-                                                       FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0" />
+                                                       FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Content="⋯" Tag="{Binding}" Focusable="False"
                                                 Width="30" Height="30" Padding="0" Margin="6,0,0,0"
@@ -465,12 +501,13 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <Border Grid.Row="1" BorderBrush="#DDE2EA" BorderThickness="0,1,0,0"
+                        <Border Grid.Row="1" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="0,1,0,0"
                                 Margin="2,10,2,8" Padding="2,10,2,0">
                             <TextBlock Text="PAGES" FontSize="11" FontWeight="Bold"
-                                       Foreground="{StaticResource MutedBrush}" />
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Border>
                         <ListBox x:Name="PageList" Grid.Row="2" ItemsSource="{Binding Pages}"
+                                 AutomationProperties.AutomationId="PageList"
                                  SelectionChanged="PageList_SelectionChanged"
                                  BorderThickness="0" Background="Transparent"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -481,10 +518,11 @@
                                             <ColumnDefinition Width="34" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Border Width="27" Height="36" Background="White" BorderBrush="#CBD5E1"
+                                        <Border Width="27" Height="36" Background="{DynamicResource SurfaceElevatedBrush}"
+                                                BorderBrush="{DynamicResource SurfaceBorderStrongBrush}"
                                                 BorderThickness="1" CornerRadius="3">
                                             <TextBlock Text="{Binding Number}" HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" Foreground="#64748B" FontSize="11" />
+                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" />
                                         </Border>
                                         <TextBlock Grid.Column="1" Text="{Binding Label}" Margin="8,0,0,0"
                                                    VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" />
@@ -492,12 +530,13 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <Border Grid.Row="3" BorderBrush="#DDE2EA" BorderThickness="0,1,0,0"
+                        <Border Grid.Row="3" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="0,1,0,0"
                                 Margin="2,10,2,8" Padding="2,10,2,0">
                             <TextBlock Text="OBJECTS" FontSize="11" FontWeight="Bold"
-                                       Foreground="{StaticResource MutedBrush}" />
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Border>
                         <ListBox x:Name="ObjectList" Grid.Row="4" ItemsSource="{Binding Objects}"
+                                 AutomationProperties.AutomationId="ObjectList"
                                  SelectionMode="Extended"
                                  SelectionChanged="ObjectList_SelectionChanged"
                                  MouseDoubleClick="ObjectList_MouseDoubleClick"
@@ -521,7 +560,7 @@
                                             <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding Kind}" FontSize="10"
-                                                       Foreground="{StaticResource MutedBrush}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <Button Grid.Column="2" Content="{Binding LockGlyph}" Tag="{Binding}"
@@ -537,13 +576,21 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1">
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="5"
+                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="Transparent" Cursor="SizeWE" Visibility="Collapsed"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          DragCompleted="SidebarSplitter_DragCompleted"
+                          AutomationProperties.Name="Resize notebook sidebar" />
+
+            <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="86" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0" Background="White" BorderBrush="#E4E7EC" BorderThickness="1"
+                <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1"
+                        AutomationProperties.AutomationId="EditorToolbar"
                         CornerRadius="14" Margin="12,8,12,6" Padding="8,5"
                         Stylus.IsPressAndHoldEnabled="False" Stylus.IsFlicksEnabled="False"
                         PreviewStylusDown="Toolbar_PreviewStylusDown"
@@ -553,6 +600,7 @@
                     </Border.Effect>
                     <DockPanel LastChildFill="True">
                         <Button x:Name="ToolbarWorkspaceButton" DockPanel.Dock="Right"
+                                AutomationProperties.AutomationId="ToolbarWorkspaceButton"
                                 Style="{StaticResource IconButtonStyle}" Width="44" Height="44"
                                 Margin="8,0,2,0" Content="☰" FontSize="23" FontWeight="SemiBold"
                                 ToolTip="Choose toolbar workspace" Click="ToolbarWorkspace_Click">
@@ -571,6 +619,7 @@
                                       PreviewMouseWheel="ToolBarScroller_PreviewMouseWheel">
                             <StackPanel Orientation="Horizontal">
                                 <Button x:Name="MoveGroupButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                        AutomationProperties.AutomationId="MoveToolButton"
                                         Width="48" MinWidth="48" Content="{local:ToolIcon Key=group-move, Size=28}" ToolTip="Move tools"
                                         MouseEnter="ToolGroup_MouseEnter" Click="ToolGroup_Click">
                                     <Button.ContextMenu>
@@ -583,11 +632,12 @@
 
                                 <StackPanel x:Name="NoteInkToolsPanel" Orientation="Horizontal" Visibility="Collapsed">
                                     <Button x:Name="NotePenButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            AutomationProperties.AutomationId="PenToolButton"
                                             Width="48" MinWidth="48"
                                             ToolTip="Pen · hold right mouse button to erase" Tag="Pen" Click="Tool_Click">
                                         <Grid Width="30" Height="32">
                                             <ContentControl Content="{local:ToolIcon Key=pen, Size=27}" HorizontalAlignment="Center" VerticalAlignment="Top" />
-                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="#E2E8F0" Padding="1">
+                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="{DynamicResource SurfaceBorderBrush}" Padding="1">
                                                 <Border x:Name="PenColorIndicator" Background="#1F2937" CornerRadius="2" />
                                             </Border>
                                         </Grid>
@@ -597,7 +647,7 @@
                                             ToolTip="Highlighter · hold right mouse button to erase" Tag="Highlighter" Click="Tool_Click">
                                         <Grid Width="30" Height="32">
                                             <ContentControl Content="{local:ToolIcon Key=highlighter, Size=27}" HorizontalAlignment="Center" VerticalAlignment="Top" />
-                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="#E2E8F0" Padding="1">
+                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="{DynamicResource SurfaceBorderBrush}" Padding="1">
                                                 <Border x:Name="HighlighterColorIndicator" Background="#FACC15" CornerRadius="2" />
                                             </Border>
                                         </Grid>
@@ -609,6 +659,7 @@
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-eraser, Size=25}"
                                             ToolTip="Region eraser · erase only the touched part of ink" Tag="RegionEraser" Click="Tool_Click" />
                                     <Button x:Name="NoteInkSelectButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                            AutomationProperties.AutomationId="InkSelectToolButton"
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-select, Size=28}"
                                             ToolTip="Select ink" Tag="InkSelect" Click="Tool_Click" />
                                     <Button x:Name="NotePenSettingsButton" Style="{StaticResource ToolGroupButtonStyle}"
@@ -617,7 +668,7 @@
                                             <ContentControl Content="{local:ToolIcon Key=freehand-shape, Size=27}" />
                                             <Ellipse x:Name="InkSettingsColorIndicator" Width="10" Height="10"
                                                      HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                                     Fill="#1F2937" Stroke="White" StrokeThickness="2" />
+                                                     Fill="#1F2937" Stroke="{DynamicResource SurfaceBrush}" StrokeThickness="2" />
                                         </Grid>
                                     </Button>
                                 </StackPanel>
@@ -629,7 +680,7 @@
                                         <Grid Width="30" Height="32">
                                             <ContentControl x:Name="InkGroupIcon" Content="{local:ToolIcon Key=pen, Size=27}"
                                                             HorizontalAlignment="Center" VerticalAlignment="Top" />
-                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="#E2E8F0" Padding="1">
+                                            <Border VerticalAlignment="Bottom" Height="5" CornerRadius="3" Background="{DynamicResource SurfaceBorderBrush}" Padding="1">
                                                 <Border x:Name="InkGroupColorIndicator" Background="#1F2937" CornerRadius="2" />
                                             </Border>
                                         </Grid>
@@ -651,7 +702,7 @@
                                 </Button>
 
                                 <StackPanel x:Name="QuickInkPaletteHost" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Border Width="1" Height="28" Background="#E2E8F0" Margin="5,8,6,8" />
+                                    <Border Width="1" Height="28" Background="{DynamicResource SurfaceBorderBrush}" Margin="5,8,6,8" />
                                     <StackPanel x:Name="QuickInkPalette" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Style="{StaticResource ToolGroupButtonStyle}" Width="30" MinWidth="30" Height="40"
                                                 Margin="1,0" Padding="0" Tag="#111827" ToolTip="Black ink" Click="QuickInkColor_Click">
@@ -677,6 +728,7 @@
                                 </StackPanel>
 
                                 <Button x:Name="PointGroupButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                        AutomationProperties.AutomationId="PointToolGroupButton"
                                         Width="48" MinWidth="48" Content="{local:ToolIcon Key=group-point, Size=28}" ToolTip="Point tools"
                                         MouseEnter="ToolGroup_MouseEnter" Click="ToolGroup_Click">
                                     <Button.ContextMenu>
@@ -819,6 +871,7 @@
                                 </Button>
 
                                 <Button x:Name="GraphGroupButton" Style="{StaticResource ToolGroupButtonStyle}"
+                                        AutomationProperties.AutomationId="GraphToolGroupButton"
                                         Width="48" MinWidth="48" Content="{local:ToolIcon Key=group-graph, Size=28}" ToolTip="Graph workspace"
                                         Click="GraphGroup_Click" MouseEnter="ToolGroup_MouseEnter">
                                     <Button.ContextMenu>
@@ -857,7 +910,7 @@
                                     </Button.ContextMenu>
                                 </Button>
 
-                                <Border Width="1" Background="#E2E8F0" Margin="8,6" />
+                                <Border Width="1" Background="{DynamicResource SurfaceBorderBrush}" Margin="8,6" />
                                 <Button Style="{StaticResource ToolGroupButtonStyle}" MinWidth="82"
                                         ToolTip="Choose paper style"
                                         MouseEnter="ToolGroup_MouseEnter" Click="ToolGroup_Click">
@@ -869,7 +922,7 @@
                                     </Button.Content>
                                     <Button.ContextMenu>
                                         <ContextMenu>
-                                            <MenuItem Header="Plain paper" Icon="{local:ToolIcon Key=paper-plain}" Tag="Plain" Click="PaperStyle_Click" />
+                                            <MenuItem Header="Blank paper" Icon="{local:ToolIcon Key=paper}" Tag="Plain" Click="PaperStyle_Click" />
                                             <MenuItem Header="Ruled paper" Icon="{local:ToolIcon Key=paper-ruled}" Tag="Ruled" Click="PaperStyle_Click" />
                                             <MenuItem Header="Square grid paper" Icon="{local:ToolIcon Key=paper-grid}" Tag="Grid" Click="PaperStyle_Click" />
                                             <MenuItem Header="Dotted paper" Icon="{local:ToolIcon Key=paper-dotted}" Tag="Dotted" Click="PaperStyle_Click" />
@@ -891,18 +944,21 @@
                                 </Button>
                                 <Button Style="{StaticResource IconButtonStyle}"
                                         Content="{local:ToolIcon Key=undo, Size=21}" ToolTip="Undo (Ctrl+Z)"
+                                        AutomationProperties.AutomationId="UndoButton"
                                         Click="Undo_Click" />
                                 <Button Style="{StaticResource IconButtonStyle}"
                                         Content="{local:ToolIcon Key=redo, Size=21}" ToolTip="Redo (Ctrl+Y)"
+                                        AutomationProperties.AutomationId="RedoButton"
                                         Click="Redo_Click" />
                             </StackPanel>
                         </ScrollViewer>
                     </DockPanel>
                 </Border>
 
-                <Grid Grid.Row="1" Background="{StaticResource CanvasChromeBrush}">
-                    <ScrollViewer x:Name="BoardScroller" Background="{StaticResource CanvasChromeBrush}"
+                <Grid Grid.Row="1" Background="{DynamicResource CanvasBackgroundBrush}">
+                    <ScrollViewer x:Name="BoardScroller" Background="{DynamicResource CanvasBackgroundBrush}"
                                   HorizontalScrollBarVisibility="Visible" VerticalScrollBarVisibility="Auto"
+                                  PanningMode="Both" PanningDeceleration="0.0015"
                                   ScrollChanged="BoardScroller_ScrollChanged"
                                   PreviewMouseWheel="BoardScroller_PreviewMouseWheel">
                         <Grid x:Name="BoardScrollExtent" HorizontalAlignment="Left" VerticalAlignment="Top">
@@ -910,13 +966,14 @@
                                   HorizontalAlignment="Left" VerticalAlignment="Top"
                                   RenderTransformOrigin="0,0">
                                 <Canvas x:Name="PaperLayer" Width="920" Height="1300"
-                                        Background="{StaticResource CanvasChromeBrush}"
+                                        Background="{DynamicResource CanvasBackgroundBrush}"
                                         IsHitTestVisible="False" />
                                 <Canvas x:Name="ObjectLayer" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="False" />
                                 <Canvas x:Name="ContentLayer" Width="920" Height="1300"
                                         Background="{x:Null}" IsHitTestVisible="False" />
                                 <local:PressureAwareInkCanvas x:Name="Board" Width="920" Height="1300"
+                                           AutomationProperties.AutomationId="NotebookBoard"
                                            Background="Transparent"
                                            ForceCursor="True"
                                            EditingModeInverted="EraseByStroke"
@@ -953,7 +1010,7 @@
                     </Border>
 
                     <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,22"
-                            Background="White" BorderBrush="#DCE3EC" BorderThickness="1"
+                            Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1"
                             CornerRadius="14" Padding="5">
                         <Border.Effect>
                             <DropShadowEffect Color="#334155" BlurRadius="15" ShadowDepth="3" Opacity="0.12" />
@@ -968,8 +1025,8 @@
                             <TextBox x:Name="ZoomPercentBox" Text="100%" Width="46" Height="26"
                                      Margin="0,3" Padding="2,1" TextAlignment="Center"
                                      VerticalContentAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                                     Foreground="{StaticResource MutedBrush}" Background="#F8FAFC"
-                                     BorderBrush="#DCE3EC" BorderThickness="1" ToolTip="Enter zoom from 25% to 250%"
+                                     Foreground="{DynamicResource TextSecondaryBrush}" Background="{DynamicResource SurfaceSubtleBrush}"
+                                     BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1" ToolTip="Enter zoom from 25% to 250%"
                                      GotKeyboardFocus="ZoomPercentBox_GotKeyboardFocus"
                                      LostKeyboardFocus="ZoomPercentBox_LostKeyboardFocus"
                                      KeyDown="ZoomPercentBox_KeyDown"
@@ -979,8 +1036,8 @@
                         </StackPanel>
                     </Border>
 
-                    <Border x:Name="PropertiesPanel" Width="350" HorizontalAlignment="Right"
-                            VerticalAlignment="Stretch" Background="White" BorderBrush="#DCE3EC"
+                    <Border x:Name="PropertiesPanel" Width="380" HorizontalAlignment="Right"
+                            VerticalAlignment="Stretch" Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}"
                             BorderThickness="1" CornerRadius="14" Margin="0,12,12,12"
                             Visibility="Collapsed">
                         <Border.Effect>
@@ -992,13 +1049,16 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
+                            <Thumb Width="8" HorizontalAlignment="Left" Cursor="SizeWE" Panel.ZIndex="20"
+                                   Background="Transparent" DragDelta="InspectorResize_DragDelta"
+                                   AutomationProperties.Name="Resize properties panel" />
                             <Grid Margin="20,18,14,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="PropertyTitle" FontSize="21" FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" />
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" Content="×"
                                         BorderThickness="0" Click="CloseProperties_Click" />
                             </Grid>
@@ -1011,12 +1071,12 @@
                             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                                 <Grid Margin="20,8,20,24">
                                     <StackPanel x:Name="BasicPropertiesPanel">
-                                        <TextBlock Text="Name" Foreground="{StaticResource MutedBrush}" />
+                                        <TextBlock Text="Name" Foreground="{DynamicResource TextSecondaryBrush}" />
                                         <TextBox x:Name="PropertyNameBox" Margin="0,5,0,16"
                                                  LostFocus="PropertyNameBox_LostFocus"
                                                  KeyDown="PropertyNameBox_KeyDown" />
-                                        <TextBlock Text="Definition" Foreground="{StaticResource MutedBrush}" />
-                                        <Border BorderBrush="#D8DEE8" BorderThickness="1" CornerRadius="8"
+                                        <TextBlock Text="Definition" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <Border BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="1" CornerRadius="8"
                                                 Padding="10" Margin="0,5,0,18">
                                             <TextBlock x:Name="PropertyDefinition" TextWrapping="Wrap" />
                                         </Border>
@@ -1055,7 +1115,7 @@
                                         <Slider x:Name="PropertyOpacitySlider" Minimum="10" Maximum="100" Value="100"
                                                 TickFrequency="5" Margin="0,8,0,6"
                                                 ValueChanged="PropertyOpacitySlider_ValueChanged" />
-                                        <TextBlock x:Name="PropertyOpacityText" Text="100%" Foreground="{StaticResource MutedBrush}"
+                                        <TextBlock x:Name="PropertyOpacityText" Text="100%" Foreground="{DynamicResource TextSecondaryBrush}"
                                                    HorizontalAlignment="Right" />
                                     </StackPanel>
                                 </Grid>
@@ -1064,7 +1124,7 @@
                     </Border>
 
                     <Border x:Name="GraphEditorPanel" Width="390" HorizontalAlignment="Right"
-                            VerticalAlignment="Stretch" Background="#FCFCFD" BorderBrush="#D7DDEA"
+                            VerticalAlignment="Stretch" Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}"
                             BorderThickness="1" CornerRadius="16" Margin="0,12,12,12"
                             Visibility="Collapsed">
                         <Border.Effect>
@@ -1075,11 +1135,14 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
+                            <Thumb Width="8" HorizontalAlignment="Left" Cursor="SizeWE" Panel.ZIndex="20"
+                                   Background="Transparent" DragDelta="InspectorResize_DragDelta"
+                                   AutomationProperties.Name="Resize graph inspector" />
                             <Grid Margin="20,17,13,12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock x:Name="GraphEditorTitle" Text="Graph" FontSize="21" FontWeight="SemiBold" />
-                                    <TextBlock Text="Algebra &amp; analysis" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                                    <TextBlock Text="Algebra &amp; analysis" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" Content="×"
                                         BorderThickness="0" Click="CloseGraphEditor_Click" />
@@ -1094,7 +1157,7 @@
                                                      KeyDown="GraphExpressionBox_KeyDown"
                                                      TextChanged="GraphExpressionBox_TextChanged" />
                                             <TextBlock x:Name="GraphInputPreview" Text="Preview  f: y = x²"
-                                                       Foreground="#64748B" FontSize="11" Margin="4,4,0,0" />
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="4,4,0,0" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Style="{StaticResource RoundedButtonStyle}" Content="Add"
                                                 Margin="7,0,0,0" Click="AddGraphExpression_Click" />
@@ -1115,13 +1178,13 @@
                                     <Separator Margin="0,14" />
                                     <TextBlock Text="Analysis" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,3" />
                                     <TextBlock Text="Each tool opens its own options for functions, range and parameters."
-                                               Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap"
                                                Margin="0,0,0,9" />
-                                    <TextBlock Text="Function A" Foreground="{StaticResource MutedBrush}" FontSize="12" Visibility="Collapsed" />
+                                    <TextBlock Text="Function A" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" />
                                     <ComboBox x:Name="GraphAnalysisFirstCombo" Height="36" Margin="0,4,0,8" Visibility="Collapsed"
                                               VerticalContentAlignment="Center" />
                                     <TextBlock Text="Function B · used by Intersections"
-                                               Foreground="{StaticResource MutedBrush}" FontSize="12" Visibility="Collapsed" />
+                                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" />
                                     <ComboBox x:Name="GraphAnalysisSecondCombo" Height="36" Margin="0,4,0,8" Visibility="Collapsed"
                                               VerticalContentAlignment="Center" />
                                     <WrapPanel>
@@ -1138,7 +1201,7 @@
                                         <Button Style="{StaticResource RoundedButtonStyle}" Content="Clear results" Click="ClearGraphAnalysis_Click" Visibility="Collapsed" />
                                     </WrapPanel>
                                     <TextBlock x:Name="GraphAnalysisText" Text="Select an analysis tool."
-                                               Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="3,6,3,8" />
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="3,6,3,8" />
                                     <Separator Margin="0,12" />
                                     <CheckBox x:Name="GraphGridCheck" Content="Show grid" IsChecked="True"
                                               Click="GraphViewOption_Click" Margin="2,4" />
@@ -1154,14 +1217,14 @@
                                         <Button Style="{StaticResource RoundedButtonStyle}" Content="Export SVG" Click="ExportGraphSvg_Click" />
                                     </WrapPanel>
                                     <TextBlock Text="Tip: drag inside the plot to pan and use the wheel to zoom. Drag an edge to resize that side; drag a corner to preserve the graph card ratio."
-                                               Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="3,12,3,0" />
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="3,12,3,0" />
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
                     </Border>
 
                     <Border x:Name="MathLabPanel" Width="430" HorizontalAlignment="Right"
-                            VerticalAlignment="Stretch" Background="#FCFCFD" BorderBrush="#D7DDEA"
+                            VerticalAlignment="Stretch" Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}"
                             BorderThickness="1" CornerRadius="16" Margin="0,12,12,12"
                             Visibility="Collapsed">
                         <Border.Effect>
@@ -1169,11 +1232,14 @@
                         </Border.Effect>
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                            <Thumb Width="8" HorizontalAlignment="Left" Cursor="SizeWE" Panel.ZIndex="20"
+                                   Background="Transparent" DragDelta="InspectorResize_DragDelta"
+                                   AutomationProperties.Name="Resize mathematics panel" />
                             <Grid Margin="20,17,13,10">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock Text="Math Lab" FontSize="21" FontWeight="SemiBold" />
-                                    <TextBlock Text="CAS · 3D · Statistics" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                                    <TextBlock Text="CAS · 3D · Statistics" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" Content="×"
                                         BorderThickness="0" Click="CloseMathLab_Click" />
@@ -1188,11 +1254,11 @@
                                             <Grid Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                                 <StackPanel>
-                                                    <TextBlock Text="Variable" FontSize="11" Foreground="{StaticResource MutedBrush}" />
+                                                    <TextBlock Text="Variable" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                     <TextBox x:Name="CasVariableBox" Text="x" Height="34" />
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="Substitute with" FontSize="11" Foreground="{StaticResource MutedBrush}" />
+                                                    <TextBlock Text="Substitute with" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                     <TextBox x:Name="CasSubstitutionBox" Text="2" Height="34" />
                                                 </StackPanel>
                                             </Grid>
@@ -1206,9 +1272,9 @@
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Substitute" Tag="Substitute" Click="CasOperation_Click" />
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Evaluate" Tag="Evaluate" Click="CasOperation_Click" />
                                             </WrapPanel>
-                                            <Border Background="#F4F6FA" CornerRadius="10" Padding="12" Margin="0,10,0,8">
+                                            <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="10" Padding="12" Margin="0,10,0,8">
                                                 <TextBlock x:Name="CasResultText" Text="Result appears here" TextWrapping="Wrap"
-                                                           FontFamily="Consolas" Foreground="#1F2937" />
+                                                           FontFamily="Consolas" Foreground="{DynamicResource TextPrimaryBrush}" />
                                             </Border>
                                             <Expander Header="Solve a system" Margin="0,6">
                                                 <StackPanel Margin="0,8,0,0">
@@ -1263,16 +1329,16 @@
                                             <TextBox x:Name="ThreeDSpecBox" Text="1,1,1" Height="44" Margin="0,7"
                                                      ToolTip="Point: x,y,z · Line/vector: x,y,z,dx,dy,dz · Plane: x,y,z,nx,ny,nz · Sphere/cylinder/cone: x,y,z,r,h · Box: x,y,z,w,h,d · Surface: f(x,y) · Parametric: x;y;z expressions" />
                                             <Button Style="{StaticResource RoundedButtonStyle}" Content="Add object" Click="AddThreeDObject_Click" />
-                                            <TextBlock x:Name="ThreeDStatusText" Foreground="{StaticResource MutedBrush}"
+                                            <TextBlock x:Name="ThreeDStatusText" Foreground="{DynamicResource TextSecondaryBrush}"
                                                        Text="Select or insert a 3D workspace." TextWrapping="Wrap" Margin="2,8" />
                                             <WrapPanel Margin="0,6">
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Reset camera" Click="ResetThreeDCamera_Click" />
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Intersect / measure" Click="AnalyseThreeD_Click" />
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Export PNG" Click="ExportThreeD_Click" />
-                                                <Button Style="{StaticResource RoundedButtonStyle}" Content="Delete" Foreground="#B42318" Click="DeleteThreeD_Click" />
+                                                <Button Style="{StaticResource RoundedButtonStyle}" Content="Delete" Foreground="{DynamicResource DangerBrush}" Click="DeleteThreeD_Click" />
                                             </WrapPanel>
                                             <TextBlock Text="Drag inside to orbit · Shift-drag to pan · mouse wheel to zoom. Drag the header to move the card."
-                                                       TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="2,8" />
+                                                       TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,8" />
                                             <StackPanel x:Name="ThreeDObjectRows" />
                                         </StackPanel>
                                     </ScrollViewer>
@@ -1281,10 +1347,10 @@
                                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                                         <StackPanel Margin="8,12,8,20">
                                             <Button Style="{StaticResource RoundedButtonStyle}" Content="Insert statistics workspace" Click="InsertStatistics_Click" />
-                                            <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1"
+                                            <Border Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
                                                     CornerRadius="10" Padding="10" Margin="0,10,0,8">
                                                 <TextBlock Text="Choose how your data is organised. MathNote will validate it and build the frequency table for you."
-                                                           Foreground="#3730A3" TextWrapping="Wrap" FontSize="12" />
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" FontSize="12" />
                                             </Border>
                                             <TextBlock Text="Variable type" FontWeight="SemiBold" Margin="2,4,0,5" />
                                             <ComboBox x:Name="StatisticsDataKindCombo" Height="36" SelectedIndex="1"
@@ -1302,7 +1368,7 @@
                                             <TextBlock Text="Visualisation" FontWeight="SemiBold" Margin="2,12,0,5" />
                                             <ComboBox x:Name="StatisticsKindCombo" Height="36" SelectedIndex="0" />
                                             <TextBlock x:Name="StatisticsInputHint" TextWrapping="Wrap"
-                                                       Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="2,9,2,5" />
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="2,9,2,5" />
                                             <TextBox x:Name="StatisticsDataBox" Text="1, 2, 2, 3, 4, 5" Height="125"
                                                      AcceptsReturn="True" TextWrapping="Wrap"
                                                      VerticalScrollBarVisibility="Auto" />
@@ -1317,13 +1383,13 @@
                                                 </TabItem>
                                                 <TabItem Header="Summary">
                                                     <TextBlock x:Name="StatisticsSummaryText" Text="Select or insert a statistics workspace."
-                                                               TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                                                               TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"
                                                                Margin="10,9" />
                                                 </TabItem>
                                             </TabControl>
                                             <WrapPanel>
                                                 <Button Style="{StaticResource RoundedButtonStyle}" Content="Export PNG" Click="ExportStatistics_Click" />
-                                                <Button Style="{StaticResource RoundedButtonStyle}" Content="Delete" Foreground="#B42318" Click="DeleteStatistics_Click" />
+                                                <Button Style="{StaticResource RoundedButtonStyle}" Content="Delete" Foreground="{DynamicResource DangerBrush}" Click="DeleteStatistics_Click" />
                                             </WrapPanel>
                                         </StackPanel>
                                     </ScrollViewer>
@@ -1338,13 +1404,14 @@
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Background="#FCFCFD" BorderBrush="#E4E7EC" BorderThickness="0,1,0,0"
+        <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource SurfaceBorderBrush}" BorderThickness="0,1,0,0"
                 Padding="13,0">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Text="Autosave · local only" FontSize="11"
-                           Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
-                <TextBlock Text="{Binding StatusText}" FontSize="11"
-                           Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="EditorStatusText" Text="{Binding StatusText}" FontSize="11"
+                           AutomationProperties.AutomationId="EditorStatusText"
+                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
             </DockPanel>
         </Border>
     </Grid>

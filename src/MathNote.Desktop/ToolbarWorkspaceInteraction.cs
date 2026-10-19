@@ -106,14 +106,14 @@ public partial class MainWindow
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel); buttons.Children.Add(ok);
         var root = new StackPanel { Margin = new Thickness(22) };
-        root.Children.Add(new TextBlock { Text = "Customise toolbar", FontSize = 21, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)) });
-        root.Children.Add(new TextBlock { Text = "Choose the tool groups you want to keep on the main bar.", Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), Margin = new Thickness(0, 4, 0, 4) });
+        root.Children.Add(new TextBlock { Text = "Customise toolbar", FontSize = 21, FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush") });
+        root.Children.Add(new TextBlock { Text = "Choose the tool groups you want to keep on the main bar.", Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 4, 0, 4) });
         root.Children.Add(choices); root.Children.Add(buttons);
         var dialog = new Window
         {
             Owner = this, Title = "Customise toolbar", Width = 440, Height = 410,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            Background = Brushes.White, Content = root
+            Background = UiBrush("AppBackgroundBrush"), Content = root
         };
         ok.Click += (_, _) =>
         {

@@ -1,6 +1,6 @@
 # MathNote implementation roadmap
 
-Updated: 2026-10-17
+Updated: 2026-10-19
 
 This document turns the product brief into verifiable delivery phases. A feature is marked
 `Complete` only when the end-to-end workflow works, persists correctly, and has a regression
@@ -18,9 +18,9 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 5. Notebook authoring | Complete | Editable text/images, page navigation, selective export, clipboard paste and compact ink controls persist correctly |
 | 6. Ink and PDF | Complete | Imported PDFs can be annotated as notebook pages and the complete ink, equation and paper workflow persists and exports faithfully |
 | 7. Graph foundations and statistics prototype | Complete | Persisted graph, transformation, variation-table and prototype statistics workflows provide a stable base without blocking later architecture work |
-| 8. Architecture and performance | Planned | Large notebooks remain responsive after interaction modules, undo, migrations, recomputation and page rendering are made scalable and testable |
-| 9. Professional UI and UX | Planned | The complete app is responsive, accessible, themeable and reliable across mouse, keyboard, touch, stylus, HiDPI and multi-monitor use |
-| 10. QA and distribution | Planned | Automated UI/recovery/performance checks and a signed, checksummed, update-capable Windows release pipeline are production-ready |
+| 8. Architecture and performance | Complete | Delta undo, migrations, dependency-aware recomputation, revision-safe persistence and page virtualization pass regression gates |
+| 9. Professional UI and UX | Complete | Responsive themed shell, contextual object editing, persistent UI/input settings, accessible keyboard flow, HiDPI handling and hybrid pen/touch input pass build and regression checks |
+| 10. QA and distribution | Repository complete; external signing gate | UI/recovery/performance, installer, checksum, SBOM and secure-updater gates pass; trusted signing still requires protected release credentials |
 | 11. Unified graph and mathematical objects | Planned | The completed 2D Graph workflow and geometry share a consistent selectable, editable dependency model |
 | 11.1. Advanced geometry and geometry completion | Planned | Advanced 2D constructions, conics, loci, inversion and ambiguous selections are dependable, editable and dependency-aware |
 | 12. Projects and note library | Planned | Projects reliably contain and organize notes, with searchable management, migration, persistence and recovery coverage |
@@ -373,10 +373,12 @@ Phase 7 exit condition: the delivered graph, transformation, variation-table and
 statistics state persists and exports without corrupting a notebook; known incomplete workflows
 are explicitly routed to Phase 11 or Phase 14 instead of accumulating as unowned Phase 7 work.
 
-## Phase 8 planned delivery — architecture and performance
+## Phase 8 delivered — architecture and performance
 
-Phase 8 pays down the structural cost of the feature-rich desktop shell before MathNote adds more
-large subsystems.
+Delivered on 2026-10-19. Phase 8 pays down the structural cost of the feature-rich desktop shell
+before MathNote adds more large subsystems. The executable contracts and validation matrix live in
+[`PHASE_8_VALIDATION.md`](PHASE_8_VALIDATION.md); the detailed design is in
+[`ARCHITECTURE_PHASE_9_PLUS.md`](ARCHITECTURE_PHASE_9_PLUS.md).
 
 - Split `MainWindow` and the monolithic interaction partials into focused presentation,
   tool-state, selection, rendering and command modules with testable boundaries. Domain and
@@ -402,11 +404,25 @@ large subsystems.
 - Add leak and disposal checks for page virtualization, graph/3D views, image/PDF caches, timers,
   event subscriptions and closed notebooks.
 
-Phase 8 exit condition: the modular editor passes migration and command tests, representative
-large notebooks remain responsive within documented performance budgets, off-screen resources
-are bounded, and save/recovery never observes a partial transaction.
+Phase 8 exit condition: migration, command/delta, DAG and 100-page materialization fixtures pass;
+off-screen paper details, PDF backgrounds and heavyweight embedded workspaces are bounded to the
+overscan window; save operates on an immutable revision snapshot and the package store retains its
+atomic replace plus rolling backups. Dense ink remains logically resident in the single WPF
+`InkCanvas` for exact editing compatibility, but it is no longer duplicated in every non-ink undo
+entry. A future renderer may page-shard ISF without changing the Phase 8 command/schema contracts.
 
-## Phase 9 planned delivery — professional UI and UX
+## Phase 9 delivery — professional UI and UX
+
+Delivered on 2026-10-18. The implementation follows
+[`ARCHITECTURE_PHASE_9_PLUS.md`](ARCHITECTURE_PHASE_9_PLUS.md) and includes semantic theme
+dictionaries, a system-aware theme service and Windows backdrop integration; a responsive,
+remembered sidebar/inspector shell; selection-anchored contextual commands for every persisted
+object family; persisted navigation/guidance/accessibility preferences; non-destructive image
+crop, rotation and aspect-ratio state; F6 region navigation; per-monitor DPI repositioning; and
+hybrid pen pressure, tilt, palm-rejection and precision-touchpad scrolling. Mathematical paper,
+graph and export surfaces intentionally retain explicit paper colours instead of inheriting app
+chrome colours. Phase 9-specific settings normalization and image-transform persistence are part
+of `MathNote.SmokeTests`.
 
 - Add complete light, dark and system-following themes using shared design tokens. Every surface,
   popup, dialog, graph, paper control, selection indicator and disabled state must remain readable
@@ -440,7 +456,11 @@ Phase 9 exit condition: MathNote has a coherent professional theme and responsiv
 core workflows are keyboard-accessible, object editing is contextual, and mouse/touchpad/touch/
 stylus interactions remain aligned across supported DPI and monitor configurations.
 
-## Phase 10 planned delivery — QA and distribution
+## Phase 10 implemented baseline — QA and distribution
+
+Implemented on 2026-10-19. See `PHASE_10_VALIDATION.md` for the automated gates, recovery contract,
+secure updater design and the external certificate/key requirements that must be satisfied before a
+release can be described as signed or SmartScreen-ready.
 
 - Add automated Windows UI tests for startup, project/note navigation available at that point,
   page operations, ink selection, geometry construction, graph interaction, clipboard, undo/redo,

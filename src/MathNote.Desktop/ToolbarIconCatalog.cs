@@ -95,7 +95,7 @@ internal static class ToolbarIconCatalog
             [ToolMode.Text] = "graph-insert"
         };
 
-    public static Image Create(string key, double size = 24)
+    public static FrameworkElement Create(string key, double size = 24)
     {
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
@@ -106,22 +106,28 @@ internal static class ToolbarIconCatalog
         bitmap.EndInit();
         bitmap.Freeze();
 
-        return new Image
+        var icon = new Border
         {
-            Source = bitmap,
             Width = size,
             Height = size,
-            Stretch = Stretch.Uniform,
             SnapsToDevicePixels = true,
-            IsHitTestVisible = false
+            IsHitTestVisible = false,
+            OpacityMask = new ImageBrush(bitmap)
+            {
+                Stretch = Stretch.Uniform,
+                AlignmentX = AlignmentX.Center,
+                AlignmentY = AlignmentY.Center
+            }
         };
+        icon.SetResourceReference(Panel.BackgroundProperty, "TextPrimaryBrush");
+        return icon;
     }
 
-    public static Image Create(ToolMode tool, double size = 28) =>
+    public static FrameworkElement Create(ToolMode tool, double size = 28) =>
         Create(ToolIcons.TryGetValue(tool, out string? key) ? key : "group-move", size);
 }
 
-[MarkupExtensionReturnType(typeof(Image))]
+[MarkupExtensionReturnType(typeof(FrameworkElement))]
 public sealed class ToolIconExtension : MarkupExtension
 {
     public string Key { get; set; } = "group-move";

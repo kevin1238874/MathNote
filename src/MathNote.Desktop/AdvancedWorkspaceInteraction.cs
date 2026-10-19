@@ -102,13 +102,13 @@ public partial class MainWindow
         catch (Exception exception)
         {
             CasResultText.Text = exception.Message;
-            CasResultText.Foreground = BrushOf("#B42318");
+            CasResultText.Foreground = UiBrush("DangerBrush");
             return;
         }
 
         CasResultText.Text = result.Text;
         CasResultText.ToolTip = result.Latex;
-        CasResultText.Foreground = BrushOf("#1F2937");
+        CasResultText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         _document.CasCells.Insert(0, new CasCell
         {
             Operation = operation, Input = input, Output = result.Text, Latex = result.Latex
@@ -139,11 +139,11 @@ public partial class MainWindow
             {
                 Content = $"{cell.Operation}: {cell.Input}\n= {cell.Output}", Tag = cell,
                 HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(9, 6, 9, 6),
-                Background = Brushes.White, BorderBrush = BrushOf("#E2E8F0"),
+                Background = UiBrush("SurfaceElevatedBrush"), BorderBrush = UiBrush("SurfaceBorderBrush"),
                 BorderThickness = new Thickness(1), Cursor = Cursors.Hand
             };
             button.Click += (_, _) => { CasInputBox.Text = cell.Input; CasResultText.Text = cell.Output; CasResultText.ToolTip = cell.Latex; };
-            var delete = new Button { Content = "×", Tag = cell.Id, Margin = new Thickness(5, 0, 0, 0), Foreground = BrushOf("#B42318") };
+            var delete = new Button { Content = "×", Tag = cell.Id, Margin = new Thickness(5, 0, 0, 0), Foreground = UiBrush("DangerBrush") };
             delete.Click += (_, _) => { _document.CasCells.RemoveAll(value => value.Id == cell.Id); RecordChange(); RefreshCasHistory(); };
             Grid.SetColumn(delete, 1); grid.Children.Add(button); grid.Children.Add(delete);
             CasHistoryRows.Children.Add(grid);
@@ -216,7 +216,7 @@ public partial class MainWindow
         foreach (var item in widget.Objects)
         {
             var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-            var delete = new Button { Content = "×", Tag = item.Id, Foreground = BrushOf("#B42318"), Width = 30 };
+            var delete = new Button { Content = "×", Tag = item.Id, Foreground = UiBrush("DangerBrush"), Width = 30 };
             delete.Click += (_, _) => { widget.Objects.RemoveAll(value => value.Id == item.Id); RecordChange(); RefreshThreeDEditor(); RenderNotebook(); };
             DockPanel.SetDock(delete, Dock.Right); row.Children.Add(delete);
             var visible = new CheckBox { Content = item.Name, IsChecked = item.IsVisible, VerticalAlignment = VerticalAlignment.Center };
@@ -428,7 +428,7 @@ public partial class MainWindow
                 {
                     Text = widget.ChartKind == StatisticsChartKind.NormalDistribution
                         ? "Parameters: mean, standard deviation" : "Parameters: trial count, success probability",
-                    Foreground = BrushOf("#64748B"), Margin = new Thickness(4)
+                    Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(4)
                 });
             }
             else
@@ -441,7 +441,7 @@ public partial class MainWindow
         {
             StatisticsDataRows.Children.Add(new TextBlock
             {
-                Text = exception.Message, Foreground = BrushOf("#B42318"),
+                Text = exception.Message, Foreground = UiBrush("DangerBrush"),
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4)
             });
         }
@@ -530,9 +530,9 @@ public partial class MainWindow
     private void RenderAdvancedWorkspaces()
     {
         if (_document is null) return;
-        foreach (var widget in _document.ThreeDWorkspaces)
+        foreach (var widget in _document.ThreeDWorkspaces.Where(value => IsMaterialized(value.Y, value.Height)))
             AddCanvasChild(CreateThreeDVisual(widget, widget.Id == _selectedThreeDId), widget.X, widget.Y);
-        foreach (var widget in _document.StatisticsWorkspaces)
+        foreach (var widget in _document.StatisticsWorkspaces.Where(value => IsMaterialized(value.Y, value.Height)))
             AddCanvasChild(CreateStatisticsVisual(widget, widget.Id == _selectedStatisticsId), widget.X, widget.Y);
     }
 
@@ -1004,22 +1004,52 @@ public partial class MainWindow
         ThreeDWidget? threeD = _document.ThreeDWorkspaces.LastOrDefault(value => Contains(value.X, value.Y, value.Width, value.Height, location));
         StatisticsWidget? stats = threeD is null ? _document.StatisticsWorkspaces.LastOrDefault(value => Contains(value.X, value.Y, value.Width, value.Height, location)) : null;
         if (threeD is null && stats is null) return false;
-        var menu = new ContextMenu();
+        var menu = new ContextMenu
+        {
+            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
+            PlacementTarget = Board
+        };
         if (threeD is not null)
         {
             _selectedThreeDId = threeD.Id; _selectedStatisticsId = null;
-            menu.Items.Add(MenuAction("✎  Edit 3D workspace", () => { MathLabPanel.Visibility = Visibility.Visible; MathLabTabs.SelectedIndex = 1; RefreshThreeDEditor(); }));
-            menu.Items.Add(MenuAction(threeD.IsLocked ? "Unlock" : "Lock", () => { threeD.IsLocked = !threeD.IsLocked; RecordChange(); RenderNotebook(); }));
-            menu.Items.Add(MenuAction("Export PNG", () => ExportThreeD_Click(this, new RoutedEventArgs())));
-            menu.Items.Add(MenuAction("×  Delete", () => DeleteThreeD_Click(this, new RoutedEventArgs())));
+            string target = $"3D workspace “{threeD.Name}”";
+            menu.Items.Add(MenuHeader($"3D workspace — {threeD.Name}"));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuAction($"Edit {target}…", () => { MathLabPanel.Visibility = Visibility.Visible; MathLabTabs.SelectedIndex = 1; RefreshThreeDEditor(); }));
+            menu.Items.Add(MenuToggle("Lock Object", threeD.IsLocked, () => { threeD.IsLocked = !threeD.IsLocked; RecordChange(); RenderNotebook(); }));
+            menu.Items.Add(MenuAction($"Rename {target}…", () =>
+            {
+                string? name = PromptForName(threeD.Name);
+                if (name is null) return;
+                threeD.Name = name;
+                RecordChange(); RefreshThreeDEditor(); RenderNotebook();
+            }));
+            menu.Items.Add(MenuAction($"Export {target} as PNG…", () => ExportThreeD_Click(this, new RoutedEventArgs())));
+            menu.Items.Add(new Separator());
+            var delete = MenuAction($"Delete {target}", () => DeleteThreeD_Click(this, new RoutedEventArgs()));
+            delete.IsEnabled = !threeD.IsLocked;
+            menu.Items.Add(delete);
         }
         else if (stats is not null)
         {
             _selectedStatisticsId = stats.Id; _selectedThreeDId = null;
-            menu.Items.Add(MenuAction("✎  Edit statistics", () => { MathLabPanel.Visibility = Visibility.Visible; MathLabTabs.SelectedIndex = 2; RefreshStatisticsEditor(); }));
-            menu.Items.Add(MenuAction(stats.IsLocked ? "Unlock" : "Lock", () => { stats.IsLocked = !stats.IsLocked; RecordChange(); RenderNotebook(); }));
-            menu.Items.Add(MenuAction("Export PNG", () => ExportStatistics_Click(this, new RoutedEventArgs())));
-            menu.Items.Add(MenuAction("×  Delete", () => DeleteStatistics_Click(this, new RoutedEventArgs())));
+            string target = $"statistics workspace “{stats.Name}”";
+            menu.Items.Add(MenuHeader($"Statistics workspace — {stats.Name}"));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuAction($"Edit {target}…", () => { MathLabPanel.Visibility = Visibility.Visible; MathLabTabs.SelectedIndex = 2; RefreshStatisticsEditor(); }));
+            menu.Items.Add(MenuToggle("Lock Object", stats.IsLocked, () => { stats.IsLocked = !stats.IsLocked; RecordChange(); RenderNotebook(); }));
+            menu.Items.Add(MenuAction($"Rename {target}…", () =>
+            {
+                string? name = PromptForName(stats.Name);
+                if (name is null) return;
+                stats.Name = name;
+                RecordChange(); RefreshStatisticsEditor(); RenderNotebook();
+            }));
+            menu.Items.Add(MenuAction($"Export {target} as PNG…", () => ExportStatistics_Click(this, new RoutedEventArgs())));
+            menu.Items.Add(new Separator());
+            var delete = MenuAction($"Delete {target}", () => DeleteStatistics_Click(this, new RoutedEventArgs()));
+            delete.IsEnabled = !stats.IsLocked;
+            menu.Items.Add(delete);
         }
         menu.IsOpen = true; RenderNotebook(); return true;
     }

@@ -10,7 +10,16 @@ internal readonly record struct NativePenSample(
     bool PressureReported,
     string PressureSource,
     bool InContact,
-    bool IsEraser);
+    bool IsEraser,
+    int TiltX = 0,
+    int TiltY = 0)
+{
+    public NativePenSample(int screenX, int screenY, float pressure, bool pressureReported,
+        string pressureSource, bool inContact, bool isEraser)
+        : this(screenX, screenY, pressure, pressureReported, pressureSource, inContact, isEraser, 0, 0)
+    {
+    }
+}
 
 internal readonly record struct WintabPenSample(
     int ScreenX,
@@ -38,6 +47,9 @@ internal static class NativeWindowsPen
 
     internal static uint PointerId(IntPtr wParam) =>
         unchecked((uint)(wParam.ToInt64() & 0xFFFF));
+
+    internal static bool IsPenPointer(uint pointerId) =>
+        GetPointerType(pointerId, out uint pointerType) && pointerType == 3; // PT_PEN
 
     internal static IReadOnlyList<NativePenSample> GetSamples(uint pointerId, bool includeHistory)
     {
@@ -78,7 +90,9 @@ internal static class NativeWindowsPen
             rawPressure.HasValue || pressureReported,
             pressureSource,
             (info.PointerInfo.PointerFlags & PointerFlagInContact) != 0,
-            eraser);
+            eraser,
+            info.TiltX,
+            info.TiltY);
     }
 
     private static float[]? TryGetRawPressures(
@@ -162,6 +176,10 @@ internal static class NativeWindowsPen
         }
         catch (EntryPointNotFoundException) { return null; }
     }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetPointerType(uint pointerId, out uint pointerType);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

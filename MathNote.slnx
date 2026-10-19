@@ -5,6 +5,10 @@
   <Project Path="src/MathNote.Math/MathNote.Math.csproj" />
   <Project Path="src/MathNote.Infrastructure/MathNote.Infrastructure.csproj" />
   <Project Path="src/MathNote.Pdf/MathNote.Pdf.csproj" />
+  <Project Path="src/MathNote.Update/MathNote.Update.csproj" />
   <Project Path="src/MathNote.Desktop/MathNote.Desktop.csproj" />
   <Project Path="tests/MathNote.SmokeTests/MathNote.SmokeTests.csproj" />
+  <Project Path="tests/MathNote.PerformanceTests/MathNote.PerformanceTests.csproj" />
+  <Project Path="tests/MathNote.UITests/MathNote.UITests.csproj" />
+  <Project Path="tools/MathNote.ReleaseTools/MathNote.ReleaseTools.csproj" />
 </Solution>

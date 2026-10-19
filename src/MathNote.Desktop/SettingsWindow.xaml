@@ -1,0 +1,191 @@
+<Window x:Class="MathNote.Desktop.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MathNote settings" Width="690" Height="720"
+        MinWidth="590" MinHeight="580" ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource AppBackgroundBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        AutomationProperties.AutomationId="SettingsWindow">
+    <Window.Resources>
+        <Style x:Key="SettingsCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="18" />
+            <Setter Property="Margin" Value="2,0,12,14" />
+        </Style>
+        <Style x:Key="SettingsHeadingStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+        <Style x:Key="SettingsLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+        <Style x:Key="SettingsButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Height" Value="38" />
+            <Setter Property="MinWidth" Value="96" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SurfaceBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style x:Key="SettingsPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource SettingsButtonStyle}">
+            <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentTextBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="2,0,2,18">
+            <TextBlock Text="Settings" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Text="Make MathNote comfortable for your screen and input devices. Changes preview immediately."
+                       Margin="0,5,0,0" Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Appearance" Style="{StaticResource SettingsHeadingStyle}" />
+                        <TextBlock Text="Theme" Style="{StaticResource SettingsLabelStyle}" />
+                        <ComboBox x:Name="ThemeCombo" Height="40" SelectionChanged="Setting_Changed"
+                                  AutomationProperties.Name="Application theme">
+                            <ComboBoxItem Content="Follow Windows" Tag="System" />
+                            <ComboBoxItem Content="Light" Tag="Light" />
+                            <ComboBoxItem Content="Dark" Tag="Dark" />
+                            <ComboBoxItem Content="High contrast" Tag="HighContrast" />
+                        </ComboBox>
+                        <TextBlock Text="Text and controls" Style="{StaticResource SettingsLabelStyle}" Margin="0,16,0,6" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="TextScaleSlider" Minimum="85" Maximum="150" TickFrequency="5"
+                                    ValueChanged="Setting_Changed" AutomationProperties.Name="Interface text scale" />
+                            <TextBlock x:Name="TextScaleValue" Grid.Column="1" HorizontalAlignment="Right"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Layout" Style="{StaticResource SettingsHeadingStyle}" />
+                        <CheckBox x:Name="SidebarCheck" Content="Show notebook sidebar on startup"
+                                  Checked="Setting_Changed" Unchecked="Setting_Changed" />
+                        <TextBlock Text="Sidebar width" Style="{StaticResource SettingsLabelStyle}" Margin="0,15,0,6" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="SidebarWidthSlider" Minimum="220" Maximum="420" TickFrequency="10"
+                                    ValueChanged="Setting_Changed" AutomationProperties.Name="Sidebar width" />
+                            <TextBlock x:Name="SidebarWidthValue" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="Inspector width" Style="{StaticResource SettingsLabelStyle}" Margin="0,15,0,6" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="InspectorWidthSlider" Minimum="320" Maximum="620" TickFrequency="10"
+                                    ValueChanged="Setting_Changed" AutomationProperties.Name="Inspector width" />
+                            <TextBlock x:Name="InspectorWidthValue" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                        <CheckBox x:Name="ContextBarCheck" Content="Show contextual toolbar near selected objects"
+                                  Margin="0,15,0,0" Checked="Setting_Changed" Unchecked="Setting_Changed" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Navigation" Style="{StaticResource SettingsHeadingStyle}" />
+                        <TextBlock Text="Mouse-wheel speed" Style="{StaticResource SettingsLabelStyle}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="MouseSpeedSlider" Minimum="25" Maximum="300" TickFrequency="25"
+                                    ValueChanged="Setting_Changed" AutomationProperties.Name="Mouse wheel speed" />
+                            <TextBlock x:Name="MouseSpeedValue" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="Precision-touchpad speed" Style="{StaticResource SettingsLabelStyle}" Margin="0,15,0,6" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="TouchpadSpeedSlider" Minimum="25" Maximum="300" TickFrequency="25"
+                                    ValueChanged="Setting_Changed" AutomationProperties.Name="Precision touchpad speed" />
+                            <TextBlock x:Name="TouchpadSpeedValue" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                        <CheckBox x:Name="SmoothScrollCheck" Content="Use smooth scrolling and inertia"
+                                  Margin="0,15,0,0" Checked="Setting_Changed" Unchecked="Setting_Changed" />
+                        <TextBlock Text="Smoothing response" Style="{StaticResource SettingsLabelStyle}" Margin="0,15,0,6" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="SmoothingSlider" Minimum="12" Maximum="75" TickFrequency="3"
+                                    ValueChanged="Setting_Changed" AutomationProperties.Name="Scroll smoothing response" />
+                            <TextBlock x:Name="SmoothingValue" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Contextual guidance" Style="{StaticResource SettingsHeadingStyle}" />
+                        <CheckBox x:Name="GuidanceCheck" Content="Show tool guidance"
+                                  Checked="Setting_Changed" Unchecked="Setting_Changed" />
+                        <TextBlock Text="Display duration" Style="{StaticResource SettingsLabelStyle}" Margin="0,15,0,6" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                            <Slider x:Name="GuidanceDurationSlider" Minimum="1" Maximum="30" TickFrequency="1"
+                                    IsSnapToTickEnabled="True" ValueChanged="Setting_Changed"
+                                    AutomationProperties.Name="Tool guidance duration" />
+                            <TextBlock x:Name="GuidanceDurationValue" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Keyboard navigation" Style="{StaticResource SettingsHeadingStyle}" />
+                        <TextBlock Text="F6 / Shift+F6   Cycle sidebar, toolbar, page and inspector&#x0a;Ctrl+B   Toggle sidebar      Ctrl+I   Open inspector&#x0a;Ctrl+,   Settings            Ctrl+D   Duplicate selection&#x0a;Delete / Backspace   Delete selection      B / E   Pen / eraser"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   FontFamily="Cascadia Mono, Consolas" TextWrapping="Wrap"
+                                   AutomationProperties.Name="Keyboard shortcut reference" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Updates" Style="{StaticResource SettingsHeadingStyle}" Margin="0,0,0,5" />
+                            <TextBlock Text="Check signed MathNote releases without changing notebooks or settings."
+                                       Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Check for updates" Style="{StaticResource SettingsButtonStyle}"
+                                AutomationProperties.AutomationId="CheckForUpdatesButton"
+                                Click="CheckUpdates_Click" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,18,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button Content="Reset defaults" Style="{StaticResource SettingsButtonStyle}"
+                    HorizontalAlignment="Left" Click="Reset_Click" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Content="Cancel" IsCancel="True" Style="{StaticResource SettingsButtonStyle}" />
+                <Button Content="Save settings" IsDefault="True" Style="{StaticResource SettingsPrimaryButtonStyle}"
+                        Click="Save_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

@@ -9,6 +9,8 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using MathNote.Application;
+using MathNote.Desktop.Services;
 using MathNote.Domain;
 using MathNote.Ink;
 using ExpressionEvaluator = MathNote.Math.ExpressionEvaluator;
@@ -18,6 +20,9 @@ namespace MathNote.Desktop;
 /// <summary>Editable, named, linked Euclidean objects and individual embedded function graph cards.</summary>
 public partial class MainWindow
 {
+    private static readonly DependencyProperty MaterializedPageIndexProperty =
+        DependencyProperty.RegisterAttached("MaterializedPageIndex", typeof(int), typeof(MainWindow),
+            new PropertyMetadata(-1));
     private const string DefaultGeometryColor = GeometryConstructionService.DefaultLineColor;
     private const double RuledPaperFirstLineOffset = 43.2;
     private const double RuledPaperLineSpacing = 33.6;
@@ -72,6 +77,8 @@ public partial class MainWindow
             };
         }
     }
+
+    private Brush UiBrush(string key) => (Brush)FindResource(key);
 
     private IEnumerable<Guid> SelectedPointIds()
     {
@@ -211,6 +218,40 @@ public partial class MainWindow
                (_document.PageCount - 1) * PageGap;
     }
 
+    private MaterializedPageWindow CalculateMaterializedPageWindow()
+    {
+        if (_document is null || _document.PageCount == 0) return MaterializedPageWindow.Empty;
+        var pages = Enumerable.Range(0, _document.PageCount)
+            .Select(index => new PageExtent(index, PageTop(index), PageHeightAt(index))).ToList();
+        double scale = System.Math.Max(0.01, _scale.ScaleY);
+        double viewportTop = System.Math.Max(0, BoardScroller.VerticalOffset / scale - Board.Margin.Top);
+        double viewportHeight = BoardScroller.ViewportHeight > 0
+            ? BoardScroller.ViewportHeight / scale
+            : PageHeightAt(CurrentPageIndex());
+        return PageMaterialization.Calculate(pages, viewportTop, viewportHeight);
+    }
+
+    private bool IsMaterialized(double y, double height = 1)
+    {
+        if (_document is null || _materializedPages.IsEmpty) return true;
+        int first = PageIndexForY(y);
+        double extent = System.Math.Max(0, height);
+        int last = PageIndexForY(y + extent - (extent > 0 ? 0.001 : 0));
+        if (first > _materializedPages.Last || last < _materializedPages.First) return false;
+        return _incrementalRenderPages is null ||
+               Enumerable.Range(first, last - first + 1).Any(_incrementalRenderPages.Contains);
+    }
+
+    private bool IsMaterialized(GeometryItem item)
+    {
+        if (_document is null) return false;
+        GeometryPoint? anchor = (item.PointIds ?? [])
+            .Select(id => _document.Points.FirstOrDefault(value => value.Id == id))
+            .FirstOrDefault(value => value is not null);
+        return anchor is not null ? IsMaterialized(anchor.Y) :
+            IsMaterialized(System.Math.Min(item.Y1, item.Y2), System.Math.Abs(item.Y2 - item.Y1));
+    }
+
     private BitmapSource? DecodePdfBackground(string key, byte[] bytes)
     {
         if (_pdfBackgroundCache.TryGetValue(key, out BitmapSource? cached))
@@ -247,14 +288,18 @@ public partial class MainWindow
         _pdfBackgroundCachedPixels = 0;
     }
 
-    private void RenderNotebook()
+    private void RenderNotebook(bool incremental = false, MaterializedPageWindow? targetWindow = null)
     {
-        Board.Children.Clear();
-        PaperLayer.Children.Clear();
-        ObjectLayer.Children.Clear();
-        PdfContrastLayer.Children.Clear();
-        ContentLayer.Children.Clear();
-        ChromeLayer.Children.Clear();
+        if (!incremental)
+        {
+            Board.Children.Clear();
+            PaperLayer.Children.Clear();
+            ObjectLayer.Children.Clear();
+            PdfContrastLayer.Children.Clear();
+            ContentLayer.Children.Clear();
+            ChromeLayer.Children.Clear();
+            _incrementalRenderPages = null;
+        }
         if (_document is null) return;
         Board.Width = PageWidth;
         Board.Height = NotebookHeight();
@@ -273,6 +318,7 @@ public partial class MainWindow
         InkSelectionOverlay.Width = Board.Width;
         InkSelectionOverlay.Height = Board.Height;
         UpdateBoardScrollExtent();
+        _materializedPages = targetWindow ?? CalculateMaterializedPageWindow();
         int pdfCenter = _forcedPdfBackgroundPage ?? CurrentPageIndex();
         _pdfBackgroundWindowCenter = pdfCenter;
 
@@ -283,6 +329,9 @@ public partial class MainWindow
             NotebookPage metadata = PageAt(page);
             PaperStyle pageStyle = metadata.PaperStyle;
             bool darkPaper = pageStyle == PaperStyle.Dark;
+            bool materialized = IsMaterialized(top, pageHeight);
+            if (!materialized) continue;
+            _renderingPageIndex = page;
             AddPaperChild(new Rectangle
             {
                 Width = PageWidth, Height = pageHeight,
@@ -290,7 +339,7 @@ public partial class MainWindow
                 Stroke = BrushOf(darkPaper ? "#334155" : "#CBD5E1"), StrokeThickness = 1,
                 IsHitTestVisible = false
             }, 0, top);
-            if (metadata.HasPdfBackground && System.Math.Abs(page - pdfCenter) <= 2 &&
+            if (materialized && metadata.HasPdfBackground &&
                 _embeddedAssets.TryGetValue(metadata.BackgroundAssetKey!, out byte[]? backgroundBytes) &&
                 DecodePdfBackground(metadata.BackgroundAssetKey!, backgroundBytes) is { } background)
             {
@@ -305,7 +354,7 @@ public partial class MainWindow
                         stroke.GetBounds().IntersectsWith(pageArea)))
                     AddPdfContrastImage(background, top, pageHeight);
             }
-            else if (pageStyle == PaperStyle.Ruled)
+            else if (materialized && pageStyle == PaperStyle.Ruled)
             {
                 for (double y = top + RuledPaperFirstLineOffset;
                      y < top + pageHeight;
@@ -314,19 +363,19 @@ public partial class MainWindow
                 AddPaperLine(RuledPaperMarginX, top, RuledPaperMarginX, top + pageHeight,
                     BrushOf("#F3C3C8"), 1.2);
             }
-            else if (pageStyle == PaperStyle.Grid)
+            else if (materialized && pageStyle == PaperStyle.Grid)
             {
                 for (double x = 30; x < PageWidth; x += 35)
                     AddPaperLine(x, top, x, top + pageHeight, BrushOf("#DCEAF5"), 0.8);
                 for (double y = top + 30; y < top + pageHeight; y += 35)
                     AddPaperLine(0, y, PageWidth, y, BrushOf("#DCEAF5"), 0.8);
             }
-            AddForegroundChild(new TextBlock
+            if (materialized) AddForegroundChild(new TextBlock
             {
                 Text = $"Page {page + 1}", FontSize = 11,
                 Foreground = BrushOf(darkPaper ? "#64748B" : "#94A3B8"), IsHitTestVisible = false
             }, PageWidth - 65, top + 15);
-            if (metadata.HasPdfBackground)
+            if (materialized && metadata.HasPdfBackground)
             {
                 string source = string.IsNullOrWhiteSpace(metadata.BackgroundSourceName)
                     ? "Imported PDF" : metadata.BackgroundSourceName;
@@ -344,19 +393,32 @@ public partial class MainWindow
                 }, 14, top + 13);
             }
         }
+        _renderingPageIndex = null;
 
         bool revealHiddenObjects = _tool == ToolMode.ShowHideObject;
         RenderGraphWidgets();
         RenderAdvancedWorkspaces();
-        foreach (var item in _document.Geometry.Where(item => item.ShowTrace && item.Trace.Count > 1))
+        foreach (var item in _document.Geometry.Where(item => item.ShowTrace && item.Trace.Count > 1 && IsMaterialized(item)))
+        {
+            _renderingPageIndex = PageIndexForY(ItemPoints(item).FirstOrDefault().Y);
             RenderTrace(item.Trace, item.Color);
-        foreach (var point in _document.Points.Where(point => point.ShowTrace && point.Trace.Count > 1))
+        }
+        foreach (var point in _document.Points.Where(point => point.ShowTrace && point.Trace.Count > 1 && IsMaterialized(point.Y)))
+        {
+            _renderingPageIndex = PageIndexForY(point.Y);
             RenderTrace(point.Trace, point.Color);
-        foreach (var item in _document.Geometry.Where(item =>
-                     item.IsVisible || (revealHiddenObjects && item.Kind != GeometryKind.Function)))
+        }
+        foreach (var item in _document.Geometry.Where(item => IsMaterialized(item) &&
+                     (item.IsVisible || (revealHiddenObjects && item.Kind != GeometryKind.Function))))
+        {
+            GeometryPoint? anchor = (item.PointIds ?? []).Select(id =>
+                _document.Points.FirstOrDefault(point => point.Id == id)).FirstOrDefault(point => point is not null);
+            _renderingPageIndex = PageIndexForY(anchor?.Y ?? System.Math.Min(item.Y1, item.Y2));
             RenderFigure(item, !item.IsVisible);
+        }
+        _renderingPageIndex = null;
 
-        if (_tool is ToolMode.Polygon or ToolMode.Polyline && _pendingPoints.Count >= 2)
+        if (!incremental && _tool is (ToolMode.Polygon or ToolMode.Polyline) && _pendingPoints.Count >= 2)
         {
             var preview = _pendingPoints.Select(PositionOf)
                 .Where(p => p is not null).Select(p => p!.Value).ToList();
@@ -369,7 +431,7 @@ public partial class MainWindow
             }, 0, 0);
         }
 
-        foreach (var point in _document.Points)
+        foreach (var point in _document.Points.Where(point => IsMaterialized(point.Y)))
         {
             bool ghosted = !point.IsVisible;
             if (ghosted && (!revealHiddenObjects || IsInternalHelper(point))) continue;
@@ -412,7 +474,43 @@ public partial class MainWindow
         SyncObjectListSelection();
         RefreshPageList();
         UpdateInkSelectionHandles();
-        RefreshPdfContrastInk();
+        UpdateContextualFloatingBar();
+        if (!incremental) RefreshPdfContrastInk();
+    }
+
+    private void RenderMaterializedPageDiff(MaterializedPageWindow nextWindow)
+    {
+        if (_document is null || nextWindow == _materializedPages) return;
+        var previousPages = _materializedPages.IsEmpty
+            ? new HashSet<int>()
+            : Enumerable.Range(_materializedPages.First,
+                _materializedPages.Last - _materializedPages.First + 1).ToHashSet();
+        var nextPages = nextWindow.IsEmpty
+            ? new HashSet<int>()
+            : Enumerable.Range(nextWindow.First, nextWindow.Last - nextWindow.First + 1).ToHashSet();
+        var removed = previousPages.Except(nextPages).ToHashSet();
+        var added = nextPages.Except(previousPages).ToHashSet();
+
+        foreach (Panel layer in new Panel[]
+                 { PaperLayer, ObjectLayer, PdfContrastLayer, ContentLayer, ChromeLayer })
+        {
+            for (int index = layer.Children.Count - 1; index >= 0; index--)
+            {
+                if (layer.Children[index].ReadLocalValue(MaterializedPageIndexProperty) is int page &&
+                    removed.Contains(page))
+                    layer.Children.RemoveAt(index);
+            }
+        }
+
+        _materializedPages = nextWindow;
+        if (added.Count == 0) return;
+        _incrementalRenderPages = added;
+        try { RenderNotebook(incremental: true, targetWindow: nextWindow); }
+        finally
+        {
+            _incrementalRenderPages = null;
+            _renderingPageIndex = null;
+        }
     }
 
     private static Brush PaperBackground(PaperStyle style)
@@ -443,6 +541,7 @@ public partial class MainWindow
         element.IsHitTestVisible = false; // Mouse always goes to InkCanvas tool dispatcher.
         Canvas.SetLeft(element, x);
         Canvas.SetTop(element, y);
+        SetMaterializedPage(element, y);
         ObjectLayer.Children.Add(element);
     }
 
@@ -451,6 +550,7 @@ public partial class MainWindow
         element.IsHitTestVisible = false;
         Canvas.SetLeft(element, x);
         Canvas.SetTop(element, y);
+        SetMaterializedPage(element, y);
         ContentLayer.Children.Add(element);
     }
 
@@ -459,6 +559,7 @@ public partial class MainWindow
         element.IsHitTestVisible = false;
         Canvas.SetLeft(element, x);
         Canvas.SetTop(element, y);
+        SetMaterializedPage(element, y);
         ChromeLayer.Children.Add(element);
     }
 
@@ -467,7 +568,14 @@ public partial class MainWindow
         element.IsHitTestVisible = false;
         Canvas.SetLeft(element, x);
         Canvas.SetTop(element, y);
+        SetMaterializedPage(element, y);
         PaperLayer.Children.Add(element);
+    }
+
+    private void SetMaterializedPage(UIElement element, double y)
+    {
+        int page = _renderingPageIndex ?? PageIndexForY(y);
+        element.SetValue(MaterializedPageIndexProperty, page);
     }
 
     private void AddPaperLine(double x1, double y1, double x2, double y2,
@@ -3235,6 +3343,20 @@ public partial class MainWindow
             foreach (var item in _document.Geometry.Where(item => item.IsVisible))
                 if (SelectionBounds(item) is Rect bounds && area.IntersectsWith(bounds))
                     _selectedItemIds.Add(item.Id);
+
+            // Image widgets participate in Move's box selection as first-class
+            // notebook objects. The image collection is rendered in list order,
+            // so choose the last intersecting image (the visually topmost one)
+            // when several images overlap the same marquee.
+            var selectedImage = _document.ImageWidgets
+                .Where(image => image.IsVisible && area.IntersectsWith(
+                    new Rect(image.X, image.Y, image.Width, image.Height)))
+                .LastOrDefault();
+            if (selectedImage is not null)
+            {
+                _selectedImageWidgetId = selectedImage.Id;
+                _selectedTextWidgetId = null;
+            }
         }
 
         Guid lastPoint = _selectedPointIds.LastOrDefault();
@@ -3242,9 +3364,10 @@ public partial class MainWindow
         _selectedItemId = lastItem == Guid.Empty ? null : lastItem;
         _selectedPointId = lastItem == Guid.Empty && lastPoint != Guid.Empty ? lastPoint : null;
         PropertiesPanel.Visibility = Visibility.Collapsed;
-        _viewModel.StatusText = SelectionCount == 0
+        int selectedObjectCount = SelectionCount + (_selectedImageWidgetId is null ? 0 : 1);
+        _viewModel.StatusText = selectedObjectCount == 0
             ? "Selection cleared"
-            : $"{SelectionCount} object(s) selected";
+            : $"{selectedObjectCount} object(s) selected";
         RenderNotebook();
     }
 
@@ -3345,6 +3468,8 @@ public partial class MainWindow
         {
             _regionEraseGesture = true;
             _regionEraseChanged = false;
+            _pendingInkAdded.Clear();
+            _pendingInkRemoved.Clear();
             return;
         }
         if (_tool is ToolMode.Pen or ToolMode.Highlighter)
@@ -3363,9 +3488,7 @@ public partial class MainWindow
                     // the selection after PreviewMouseUp, which leaves its internal
                     // selection behavior stale until a later input cycle. Clearing
                     // and rearming here makes the very next drag a fresh lasso.
-                    Board.Select(new System.Windows.Ink.StrokeCollection());
-                    _inkSelectionNeedsRearm = true;
-                    RearmInkSelectionMode();
+                    DismissInkSelection(rearm: true);
                     e.Handled = true;
                     return;
                 }
@@ -3661,6 +3784,7 @@ public partial class MainWindow
         Point location = e.GetPosition(Board);
         Vector delta = location - _dragStart;
         if (delta.Length < 0.5 && !_dragChanged) return;
+        var movedSourceIds = new HashSet<Guid>();
 
         if (_dragSelection && _dragVertexPositions.Count > 0)
         {
@@ -3671,6 +3795,7 @@ public partial class MainWindow
                 if (point is null) continue;
                 point.X = start.X + rigidDelta.X;
                 point.Y = start.Y + rigidDelta.Y;
+                movedSourceIds.Add(point.Id);
             }
         }
         else if (_dragPointId is Guid vertexId)
@@ -3685,6 +3810,7 @@ public partial class MainWindow
                     point.X = System.Math.Clamp(_dragX + delta.X, 0, PageWidth);
                     point.Y = ClampToPaper(_dragY + delta.Y);
                 }
+                movedSourceIds.Add(point.Id);
             }
         }
         else if (_dragItemId is Guid figureId)
@@ -3706,6 +3832,7 @@ public partial class MainWindow
                         if (v is null) continue;
                         v.X = start.X + rigidDelta.X;
                         v.Y = start.Y + rigidDelta.Y;
+                        movedSourceIds.Add(v.Id);
                     }
                 }
                 else if (figure.PointIds.Count == 0)
@@ -3716,6 +3843,14 @@ public partial class MainWindow
                     figure.X2 = _dragX2 + delta.X;
                     figure.Y2 = _dragY2 + delta.Y;
                 }
+            }
+        }
+        if (movedSourceIds.Count > 0)
+        {
+            try { GeometryEngine.RecomputeAffected(_document, movedSourceIds); }
+            catch (InvalidDataException exception)
+            {
+                _viewModel.StatusText = exception.Message;
             }
         }
         _dragChanged = true;
@@ -3758,8 +3893,7 @@ public partial class MainWindow
         if (_regionEraseGesture)
         {
             _regionEraseGesture = false;
-            if (_regionEraseChanged) RecordChange();
-            _regionEraseChanged = false;
+            FinishRegionEraseHistory();
             return;
         }
         if (_tool == ToolMode.InkSelect)
@@ -3795,24 +3929,18 @@ public partial class MainWindow
     private void Board_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_document is null) return;
-        if (_tool is ToolMode.Pen or ToolMode.Highlighter)
-        {
-            _mouseRightInkErase = true;
-            Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
-            Board.Cursor = Cursors.Cross;
-            Board.CaptureMouse();
-            EraseInkAndGeometryAt(e.GetPosition(Board));
-            e.Handled = true;
-            return;
-        }
+        Point location = e.GetPosition(Board);
         if (_tool == ToolMode.InkSelect)
         {
-            if (TryShowInkSelectionContextMenu(e.GetPosition(Board)))
+            if (TryShowInkSelectionContextMenu(location))
+            {
                 e.Handled = true;
-            return;
+                return;
+            }
         }
-        if (_tool != ToolMode.Move) return;
-        Point location = e.GetPosition(Board);
+
+        // Object inspection is global. A user should not have to switch back to
+        // Move just to edit an existing object while drawing or constructing.
         if (TryShowNotebookElementContextMenu(location)) { e.Handled = true; return; }
         if (TryShowAdvancedContextMenu(location)) { e.Handled = true; return; }
         var graph = HitGraph(location);
@@ -3824,28 +3952,43 @@ public partial class MainWindow
         }
         var point = HitPoint(location);
         var item = point is null ? HitSelectableItem(location) : null;
-        if (point is null && item is null)
+        if (point is not null || item is not null)
         {
-            bool additive = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
-            if (!additive) ClearGeometrySelection();
-            PropertiesPanel.Visibility = Visibility.Collapsed;
+            if (point is not null)
+            {
+                if (!IsPointSelected(point.Id)) SelectOnlyPoint(point.Id);
+                else { _selectedPointId = point.Id; _selectedItemId = null; }
+            }
+            else if (item is not null)
+            {
+                if (!IsItemSelected(item.Id)) SelectOnlyItem(item.Id);
+                else { _selectedItemId = item.Id; _selectedPointId = null; }
+            }
             RenderNotebook();
-            BeginMarqueeSelection(location, additive);
+            ShowSelectionContextMenu(location);
             e.Handled = true;
             return;
         }
-        if (point is not null)
+
+        // Preserve the fast right-button stroke eraser on empty paper and ink.
+        // Existing notebook/geometry objects above always receive their menu first.
+        if (_tool is ToolMode.Pen or ToolMode.Highlighter)
         {
-            if (!IsPointSelected(point.Id)) SelectOnlyPoint(point.Id);
-            else { _selectedPointId = point.Id; _selectedItemId = null; }
+            _mouseRightInkErase = true;
+            Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
+            Board.Cursor = Cursors.Cross;
+            Board.CaptureMouse();
+            EraseInkAndGeometryAt(location);
+            e.Handled = true;
+            return;
         }
-        else if (item is not null)
-        {
-            if (!IsItemSelected(item.Id)) SelectOnlyItem(item.Id);
-            else { _selectedItemId = item.Id; _selectedPointId = null; }
-        }
+
+        if (_tool != ToolMode.Move) return;
+        bool additive = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
+        if (!additive) ClearGeometrySelection();
+        PropertiesPanel.Visibility = Visibility.Collapsed;
         RenderNotebook();
-        ShowSelectionContextMenu(location);
+        BeginMarqueeSelection(location, additive);
         e.Handled = true;
     }
 
@@ -3873,6 +4016,8 @@ public partial class MainWindow
         {
             _regionEraseGesture = true;
             _regionEraseChanged = false;
+            _pendingInkAdded.Clear();
+            _pendingInkRemoved.Clear();
         }
         if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
             EraseGeometryAt(e.GetPosition(Board));
@@ -3883,8 +4028,7 @@ public partial class MainWindow
         if (_regionEraseGesture)
         {
             _regionEraseGesture = false;
-            if (_regionEraseChanged) RecordChange();
-            _regionEraseChanged = false;
+            FinishRegionEraseHistory();
         }
     }
 
@@ -4016,7 +4160,7 @@ public partial class MainWindow
         {
             int inkCount = selectedInk.Count;
             Board.Strokes.Remove(selectedInk);
-            Board.Select(new System.Windows.Ink.StrokeCollection());
+            DismissInkSelection(rearm: true);
             _viewModel.StatusText = inkCount == 1 ? "Ink stroke deleted" : $"{inkCount} ink strokes deleted";
             return;
         }
@@ -4183,12 +4327,12 @@ public partial class MainWindow
         root.Children.Add(new TextBlock
         {
             Text = $"MathNote found a {shape} with {recognized.Confidence:P0} confidence.",
-            FontSize = 15, Margin = new Thickness(0, 8, 0, 5), Foreground = BrushOf("#334155")
+            FontSize = 15, Margin = new Thickness(0, 8, 0, 5), Foreground = UiBrush("TextPrimaryBrush")
         });
         root.Children.Add(new TextBlock
         {
             Text = "The selected pen stroke will be replaced by editable geometry. Its vertices can be moved and used by the geometry tools.",
-            TextWrapping = TextWrapping.Wrap, Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 0, 0, 18)
+            TextWrapping = TextWrapping.Wrap, Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 0, 0, 18)
         });
         root.Children.Add(InfoCard("Nothing changes until you confirm. Undo restores the original ink."));
         root.Children.Add(new Border { Child = buttons, Margin = new Thickness(0, 22, 0, 0) });
@@ -4196,7 +4340,7 @@ public partial class MainWindow
         {
             Owner = this, Title = "Recognize shape", Width = 500, Height = 330,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            Background = BrushOf("#F8FAFC"), Content = root
+            Background = UiBrush("AppBackgroundBrush"), Content = root
         };
         convert.Click += (_, _) => dialog.DialogResult = true;
         if (dialog.ShowDialog() != true) return;
@@ -4204,6 +4348,7 @@ public partial class MainWindow
         var construction = new GeometryConstructionService(_document);
         try
         {
+            InkStrokeDelta inkDelta = InkStrokeDelta.Create(null, selected);
             switch (recognized.Kind)
             {
                 case RecognizedInkShapeKind.Line:
@@ -4239,7 +4384,7 @@ public partial class MainWindow
             Board.Strokes.StrokesChanged -= OnStrokesChanged;
             try { Board.Select(new StrokeCollection()); Board.Strokes.Remove(selected); }
             finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
-            ClearGeometrySelection(); RenderNotebook(); RecordChange();
+            ClearGeometrySelection(); RenderNotebook(); RecordChange(inkDelta);
             _viewModel.StatusText = $"Ink converted to editable {shape}";
         }
         catch (Exception exception)
@@ -4252,6 +4397,7 @@ public partial class MainWindow
     {
         var selected = Board.GetSelectedStrokes();
         if (selected.Count == 0) return;
+        var before = selected.Select(stroke => stroke.Clone()).ToList();
         foreach (var stroke in selected)
         {
             var attributes = stroke.DrawingAttributes.Clone();
@@ -4261,7 +4407,7 @@ public partial class MainWindow
         Board.Select(selected);
         Board.InvalidateVisual();
         RefreshPdfContrastInk();
-        RecordChange();
+        RecordChange(InkStrokeDelta.Replacement(before, selected));
         _viewModel.StatusText = status;
     }
 
@@ -4285,6 +4431,41 @@ public partial class MainWindow
         menuItem.Click += (_, _) => action();
         return menuItem;
     }
+
+    private static MenuItem MenuToggle(string header, bool isChecked, Action action)
+    {
+        var menuItem = MenuAction(header, action);
+        menuItem.IsCheckable = true;
+        menuItem.IsChecked = isChecked;
+        return menuItem;
+    }
+
+    private static MenuItem MenuHeader(string header) => new()
+    {
+        Header = header,
+        FontWeight = FontWeights.SemiBold,
+        Focusable = false,
+        IsHitTestVisible = false,
+        Cursor = Cursors.Arrow
+    };
+
+    private static string FriendlyGeometryKind(GeometryItem item) => item.Kind switch
+    {
+        GeometryKind.Segment => "Segment",
+        GeometryKind.Line => "Line",
+        GeometryKind.Ray => "Ray",
+        GeometryKind.Vector => "Vector",
+        GeometryKind.Circle => "Circle",
+        GeometryKind.Ellipse => "Ellipse",
+        GeometryKind.Parabola => "Parabola",
+        GeometryKind.Hyperbola => "Hyperbola",
+        GeometryKind.Triangle => "Triangle",
+        GeometryKind.Polygon => "Polygon",
+        GeometryKind.Rectangle => "Rectangle",
+        GeometryKind.Function => "Function",
+        GeometryKind.Measurement => "Measurement",
+        _ => "Geometry object"
+    };
 
     private void ConstructionSteps_Click(object sender, RoutedEventArgs e)
     {
@@ -4324,21 +4505,21 @@ public partial class MainWindow
         var items = SelectedItemIds()
             .Select(id => _document.Geometry.FirstOrDefault(candidate => candidate.Id == id))
             .Where(candidate => candidate is not null).Cast<GeometryItem>().ToList();
-        string name = count > 1 ? $"{count} objects" :
+        string name = count > 1 ? $"{count} selected objects" :
             GeometryNameService.ToDisplayName(point?.Label ?? item!.Name);
+        string objectType = point is not null ? "Point" : item is not null ? FriendlyGeometryKind(item) : "Object";
+        string targetDescription = count > 1 ? name : $"{objectType.ToLowerInvariant()} {name}";
         bool showLabel = points.All(candidate => candidate.ShowLabel) && items.All(candidate => candidate.ShowLabel);
         bool visible = points.All(candidate => candidate.IsVisible) && items.All(candidate => candidate.IsVisible);
         bool locked = points.Any(candidate => candidate.IsLocked) || items.Any(candidate => candidate.IsLocked);
+        bool showTrace = points.Count + items.Count > 0 &&
+                         points.All(candidate => candidate.ShowTrace) && items.All(candidate => candidate.ShowTrace);
         var menu = new ContextMenu
         {
             Placement = PlacementMode.MousePoint,
             PlacementTarget = Board
         };
-        menu.Items.Add(new MenuItem
-        {
-            Header = count > 1 ? name : $"{(point is not null ? "Point" : item!.Kind.ToString())}: {name}",
-            IsEnabled = false
-        });
+        menu.Items.Add(MenuHeader(count > 1 ? name : $"{objectType} {name}"));
         if (count == 1 && item is not null && hitLocation is Point location)
         {
             var alternatives = HitAlternativeItems(location)
@@ -4359,7 +4540,7 @@ public partial class MainWindow
                 menu.Items.Add(new Separator());
             }
         }
-        menu.Items.Add(MenuAction(showLabel ? "✓  Hide label" : "○  Show label", ToggleSelectedLabel));
+        menu.Items.Add(MenuToggle("Show Label", showLabel, ToggleSelectedLabel));
         if (count == 1)
         {
             var labelPosition = new MenuItem { Header = "Aᴬ  Label position" };
@@ -4369,15 +4550,16 @@ public partial class MainWindow
             labelPosition.Items.Add(MenuAction("Below left", () => SetSelectedLabelOffset(-32, 9)));
             menu.Items.Add(labelPosition);
         }
-        menu.Items.Add(MenuAction(visible ? "○  Hide object" : "●  Show object", ToggleSelectedVisibility));
-        menu.Items.Add(MenuAction(locked ? "○  Unlock object" : "●  Lock object", ToggleSelectedLock));
+        menu.Items.Add(MenuToggle("Show Object", visible, ToggleSelectedVisibility));
+        menu.Items.Add(MenuToggle("Show Trace", showTrace, ToggleSelectedTrace));
+        menu.Items.Add(MenuToggle("Lock Object", locked, ToggleSelectedLock));
         if (count == 1 && point is not null && point.Kind is GeometryPointKind.PointOnCircle or
             GeometryPointKind.PointOnLine or GeometryPointKind.RotateAroundPoint)
             menu.Items.Add(MenuAction(point.IsAnimating ? "Ⅱ  Stop animation" : "▶  Animate point", ToggleSelectedAnimation));
-        var rename = MenuAction("✎  Rename…", RenameSelected);
+        var rename = MenuAction($"Rename {targetDescription}…", RenameSelected);
         rename.IsEnabled = count == 1;
         menu.Items.Add(rename);
-        menu.Items.Add(MenuAction("▣  Duplicate", DuplicateSelected));
+        menu.Items.Add(MenuAction($"Duplicate {targetDescription}", DuplicateSelected));
         if (count > 1) menu.Items.Add(MenuAction("⌘  Group", GroupSelected));
         bool belongsToGroup = _document.Groups.Any(group =>
             group.PointIds.Any(id => SelectedPointIds().Contains(id)) ||
@@ -4389,11 +4571,11 @@ public partial class MainWindow
             menu.Items.Add(MenuAction("↓  Send to back", () => MoveSelectedLayer(toFront: false)));
         }
         menu.Items.Add(new Separator());
-        var delete = MenuAction("×  Delete", DeleteSelectedFigure);
+        var delete = MenuAction($"Delete {targetDescription}", DeleteSelectedFigure);
         delete.IsEnabled = !locked;
         menu.Items.Add(delete);
         menu.Items.Add(new Separator());
-        var settings = MenuAction("⚙  Settings", ShowPropertiesPanel);
+        var settings = MenuAction($"Properties for {targetDescription}", ShowPropertiesPanel);
         settings.IsEnabled = count == 1;
         menu.Items.Add(settings);
         menu.IsOpen = true;
@@ -4515,6 +4697,30 @@ public partial class MainWindow
         RefreshPropertiesPanelIfOpen();
     }
 
+    private void ToggleSelectedTrace()
+    {
+        if (_document is null) return;
+        var pointIds = SelectedPointIds().ToHashSet();
+        var itemIds = SelectedItemIds().ToHashSet();
+        var points = _document.Points.Where(point => pointIds.Contains(point.Id)).ToList();
+        var items = _document.Geometry.Where(item => itemIds.Contains(item.Id)).ToList();
+        if (points.Count == 0 && items.Count == 0) return;
+        bool show = !(points.All(point => point.ShowTrace) && items.All(item => item.ShowTrace));
+        foreach (GeometryPoint point in points)
+        {
+            point.ShowTrace = show;
+            if (!show) point.Trace.Clear();
+        }
+        foreach (GeometryItem item in items)
+        {
+            item.ShowTrace = show;
+            if (!show) item.Trace.Clear();
+        }
+        RecordChange();
+        RenderNotebook();
+        RefreshPropertiesPanelIfOpen();
+    }
+
     private void ToggleSelectedLock()
     {
         if (_document is null) return;
@@ -4577,6 +4783,7 @@ public partial class MainWindow
         foreach (Stroke stroke in selected)
         {
             Stroke copy = stroke.Clone();
+            InkStrokeDelta.AssignNewStableId(copy);
             copy.Transform(offset, true);
             copies.Add(copy);
         }
@@ -4584,7 +4791,7 @@ public partial class MainWindow
         try { Board.Strokes.Add(copies); Board.Select(copies); }
         finally { Board.Strokes.StrokesChanged += OnStrokesChanged; }
         UpdateInkSelectionHandles();
-        RecordChange();
+        RecordChange(InkStrokeDelta.Create(copies, null));
         _viewModel.StatusText = copies.Count == 1 ? "Ink stroke duplicated" : $"{copies.Count} ink strokes duplicated";
     }
 
@@ -4712,7 +4919,7 @@ public partial class MainWindow
         };
         var error = new TextBlock
         {
-            Foreground = BrushOf("#B42318"), FontSize = 12,
+            Foreground = UiBrush("DangerBrush"), FontSize = 12,
             Margin = new Thickness(2, 5, 0, 0)
         };
         var ok = new Button
@@ -4731,17 +4938,17 @@ public partial class MainWindow
         panel.Children.Add(new TextBlock
         {
             Text = "Rename object", FontSize = 21, FontWeight = FontWeights.SemiBold,
-            Foreground = BrushOf("#0F172A")
+            Foreground = UiBrush("TextPrimaryBrush")
         });
         panel.Children.Add(new TextBlock
         {
             Text = "Use an underscore for a subscript, for example A_1. If the name is already used, the previous object moves to the next free index.",
-            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 12)
         });
         panel.Children.Add(new TextBlock { Text = "Name", FontWeight = FontWeights.SemiBold });
         panel.Children.Add(input); panel.Children.Add(preview); panel.Children.Add(error);
-        panel.Children.Add(new Border { Height = 1, Background = BrushOf("#E2E8F0"), Margin = new Thickness(0, 16, 0, 14) });
+        panel.Children.Add(new Border { Height = 1, Background = UiBrush("SurfaceBorderBrush"), Margin = new Thickness(0, 16, 0, 14) });
         panel.Children.Add(buttons);
         var dialog = new Window
         {
@@ -4752,7 +4959,7 @@ public partial class MainWindow
             AllowsTransparency = true, Background = Brushes.Transparent,
             Content = new Border
             {
-                Background = Brushes.White, BorderBrush = BrushOf("#DCE3EC"),
+                Background = UiBrush("SurfaceElevatedBrush"), BorderBrush = UiBrush("SurfaceBorderBrush"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
                 Child = panel, Effect = new DropShadowEffect
                 {
@@ -4789,7 +4996,7 @@ public partial class MainWindow
             Text = initial.ToString("0.##", CultureInfo.CurrentCulture),
             Height = 40, FontSize = 15, Margin = new Thickness(0, 8, 0, 0)
         };
-        var error = new TextBlock { Foreground = BrushOf("#B42318"), FontSize = 12, Margin = new Thickness(2, 6, 0, 0) };
+        var error = new TextBlock { Foreground = UiBrush("DangerBrush"), FontSize = 12, Margin = new Thickness(2, 6, 0, 0) };
         var ok = new Button { Content = "Create", IsDefault = true, Style = (Style)FindResource("DialogPrimaryButtonStyle") };
         var cancel = new Button { Content = "Cancel", IsCancel = true, Style = (Style)FindResource("DialogSecondaryButtonStyle") };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -4798,16 +5005,16 @@ public partial class MainWindow
         panel.Children.Add(new TextBlock
         {
             Text = title, FontSize = 21, FontWeight = FontWeights.SemiBold,
-            Foreground = BrushOf("#0F172A")
+            Foreground = UiBrush("TextPrimaryBrush")
         });
         panel.Children.Add(new TextBlock
         {
             Text = $"Enter a value from {minimum:0.##} to {maximum:0.##}.",
-            Foreground = BrushOf("#64748B"), Margin = new Thickness(0, 4, 0, 12)
+            Foreground = UiBrush("TextSecondaryBrush"), Margin = new Thickness(0, 4, 0, 12)
         });
         panel.Children.Add(new TextBlock { Text = "Value", FontWeight = FontWeights.SemiBold });
         panel.Children.Add(input); panel.Children.Add(error);
-        panel.Children.Add(new Border { Height = 1, Background = BrushOf("#E2E8F0"), Margin = new Thickness(0, 16, 0, 14) });
+        panel.Children.Add(new Border { Height = 1, Background = UiBrush("SurfaceBorderBrush"), Margin = new Thickness(0, 16, 0, 14) });
         panel.Children.Add(buttons);
         var dialog = new Window
         {
@@ -4817,7 +5024,7 @@ public partial class MainWindow
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
             Content = new Border
             {
-                Background = Brushes.White, BorderBrush = BrushOf("#DCE3EC"),
+                Background = UiBrush("SurfaceElevatedBrush"), BorderBrush = UiBrush("SurfaceBorderBrush"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
                 Child = panel, Effect = new DropShadowEffect
                 {
@@ -4995,16 +5202,16 @@ public partial class MainWindow
     {
         BasicPropertiesPanel.Visibility = Visibility.Collapsed;
         StylePropertiesPanel.Visibility = Visibility.Visible;
-        BasicTabButton.Background = Brushes.White;
-        StyleTabButton.Background = BrushOf("#EEF2FF");
+        BasicTabButton.SetResourceReference(Control.BackgroundProperty, "SurfaceElevatedBrush");
+        StyleTabButton.SetResourceReference(Control.BackgroundProperty, "AccentSoftBrush");
     }
 
     private void ShowBasicProperties()
     {
         BasicPropertiesPanel.Visibility = Visibility.Visible;
         StylePropertiesPanel.Visibility = Visibility.Collapsed;
-        BasicTabButton.Background = BrushOf("#EEF2FF");
-        StyleTabButton.Background = Brushes.White;
+        BasicTabButton.SetResourceReference(Control.BackgroundProperty, "AccentSoftBrush");
+        StyleTabButton.SetResourceReference(Control.BackgroundProperty, "SurfaceElevatedBrush");
     }
 
     private void PropertyNameBox_KeyDown(object sender, KeyEventArgs e)

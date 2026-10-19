@@ -164,7 +164,7 @@ public partial class MainWindow
         quality.Items.Add(new ComboBoxItem { Content = "High detail · larger notebook", Tag = 2200 });
         var error = new TextBlock
         {
-            Foreground = BrushOf("#B42318"), Margin = new Thickness(0, 8, 0, 0),
+            Foreground = UiBrush("DangerBrush"), Margin = new Thickness(0, 8, 0, 0),
             TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
         };
         var cancel = new Button { Content = "Cancel", Width = 92, Height = 38, IsCancel = true };
@@ -172,14 +172,14 @@ public partial class MainWindow
         {
             Content = creatingNotebook ? "Create notebook" : "Import pages",
             Width = creatingNotebook ? 138 : 120, Height = 38, IsDefault = true,
-            Margin = new Thickness(8, 0, 0, 0), Background = BrushOf("#4F46E5"), Foreground = Brushes.White
+            Margin = new Thickness(8, 0, 0, 0), Background = UiBrush("AccentPrimaryBrush"), Foreground = UiBrush("OnAccentTextBrush")
         };
         var dialog = new Window
         {
             Owner = this, Title = creatingNotebook ? "New notebook from PDF" : "Import PDF",
             Width = 520, Height = creatingNotebook ? 510 : 570,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize, Background = BrushOf("#F8FAFC")
+            ResizeMode = ResizeMode.NoResize, Background = UiBrush("AppBackgroundBrush")
         };
         PdfImportOptions? result = null;
         import.Click += (_, _) =>
@@ -212,14 +212,14 @@ public partial class MainWindow
                 ? "Create a notebook from this PDF"
                 : "Bring PDF pages into your notebook",
             FontSize = 22,
-            FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#0F172A")
+            FontWeight = FontWeights.SemiBold, Foreground = UiBrush("TextPrimaryBrush")
         });
         content.Children.Add(new TextBlock
         {
             Text = creatingNotebook
                 ? "The selected PDF pages become the notebook pages from page 1 — no blank page is added. All annotation tools remain editable above them."
                 : "The PDF becomes a protected page background. Your ink, highlights, text, equations and geometry stay editable above it.",
-            Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 5, 0, 18)
         });
         content.Children.Add(InfoCard($"{source.FileName}\n{source.PageCount} pages · stored inside the .mathnote file"));
@@ -230,7 +230,7 @@ public partial class MainWindow
             Text = creatingNotebook
                 ? $"Examples: 1,3-5 uses pages 1, 3, 4 and 5. A notebook can contain up to {remainingPages} pages."
                 : $"Examples: 1,3-5 imports pages 1, 3, 4 and 5. This notebook has room for {remainingPages} more page(s).",
-            FontSize = 12, Foreground = BrushOf("#64748B"), TextWrapping = TextWrapping.Wrap,
+            FontSize = 12, Foreground = UiBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 7, 0, 0)
         });
         if (!creatingNotebook)
@@ -306,11 +306,11 @@ public partial class MainWindow
         return new PreparedPdfPages(pages, assets);
     }
 
-    private static Border InfoCard(string text) => new()
+    private Border InfoCard(string text) => new()
     {
-        Background = BrushOf("#EEF2FF"), BorderBrush = BrushOf("#C7D2FE"), BorderThickness = new Thickness(1),
+        Background = UiBrush("AccentSoftBrush"), BorderBrush = UiBrush("AccentBorderBrush"), BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 11, 14, 11),
-        Child = new TextBlock { Text = text, Foreground = BrushOf("#3730A3"), TextWrapping = TextWrapping.Wrap }
+        Child = new TextBlock { Text = text, Foreground = UiBrush("TextPrimaryBrush"), TextWrapping = TextWrapping.Wrap }
     };
 
     private PdfProgressDialog CreatePdfProgressWindow(
@@ -318,7 +318,7 @@ public partial class MainWindow
         bool creatingNotebook = false)
     {
         var progress = new ProgressBar { Height = 8, Maximum = total, Margin = new Thickness(0, 18, 0, 10) };
-        var status = new TextBlock { Text = $"Preparing {total} page(s)…", Foreground = BrushOf("#475569") };
+        var status = new TextBlock { Text = $"Preparing {total} page(s)…", Foreground = UiBrush("TextSecondaryBrush") };
         var cancel = new Button { Content = "Cancel", Width = 92, Height = 36, Margin = new Thickness(0, 18, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
         cancel.Click += (_, _) => { cancel.IsEnabled = false; cancel.Content = "Cancelling…"; cancellation.Cancel(); };
         var root = new StackPanel { Margin = new Thickness(24) };
@@ -327,14 +327,14 @@ public partial class MainWindow
             Text = creatingNotebook ? "Creating notebook from PDF" : "Importing PDF",
             FontSize = 20, FontWeight = FontWeights.SemiBold
         });
-        root.Children.Add(new TextBlock { Text = fileName, Foreground = BrushOf("#64748B"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) });
+        root.Children.Add(new TextBlock { Text = fileName, Foreground = UiBrush("TextSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) });
         root.Children.Add(progress); root.Children.Add(status); root.Children.Add(cancel);
         var window = new Window
         {
             Owner = this, Title = creatingNotebook ? "New notebook from PDF" : "Import PDF",
             Width = 460, Height = 245,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize, Background = Brushes.White, ShowInTaskbar = false,
+            ResizeMode = ResizeMode.NoResize, Background = UiBrush("AppBackgroundBrush"), ShowInTaskbar = false,
             Content = root
         };
         window.Closing += (_, _) => cancellation.Cancel();

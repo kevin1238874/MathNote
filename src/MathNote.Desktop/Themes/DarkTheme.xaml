@@ -1,0 +1,30 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="AppBackgroundBrush" Color="#0F172A" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#1E293B" />
+    <SolidColorBrush x:Key="SurfaceElevatedBrush" Color="#273449" />
+    <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#172033" />
+    <SolidColorBrush x:Key="SurfaceMutedBrush" Color="#263248" />
+    <SolidColorBrush x:Key="SurfaceBorderBrush" Color="#3A4960" />
+    <SolidColorBrush x:Key="SurfaceBorderStrongBrush" Color="#52637C" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#CBD5E1" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#94A3B8" />
+    <SolidColorBrush x:Key="AccentPrimaryBrush" Color="#818CF8" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#A5B4FC" />
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="#6366F1" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#312E81" />
+    <SolidColorBrush x:Key="AccentBorderBrush" Color="#6366F1" />
+    <SolidColorBrush x:Key="OnAccentTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="FocusRingBrush" Color="#93C5FD" />
+    <SolidColorBrush x:Key="CanvasBackgroundBrush" Color="#0B0F19" />
+    <SolidColorBrush x:Key="PaperSurfaceBrush" Color="#1E2533" />
+    <SolidColorBrush x:Key="PaperRulingBrush" Color="#34445D" />
+    <SolidColorBrush x:Key="SelectionHaloBrush" Color="#66818CF8" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#FDA29B" />
+    <SolidColorBrush x:Key="DangerHoverBrush" Color="#F97066" />
+    <SolidColorBrush x:Key="SuccessBrush" Color="#6CE9A6" />
+    <SolidColorBrush x:Key="SuccessSoftBrush" Color="#164E3C" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#FDE047" />
+    <SolidColorBrush x:Key="ScrimBrush" Color="#99000000" />
+</ResourceDictionary>
