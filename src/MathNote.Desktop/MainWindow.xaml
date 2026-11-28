@@ -654,7 +654,7 @@
                                     </Button>
                                     <Button x:Name="NoteEraserButton" Style="{StaticResource ToolGroupButtonStyle}"
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-eraser, Size=28}"
-                                            ToolTip="Erase complete ink strokes or geometry" Tag="Eraser" Click="Tool_Click" />
+                                            ToolTip="Erase complete ink strokes only" Tag="Eraser" Click="Tool_Click" />
                                     <Button x:Name="NoteRegionEraserButton" Style="{StaticResource ToolGroupButtonStyle}"
                                             Width="48" MinWidth="48" Content="{local:ToolIcon Key=ink-eraser, Size=25}"
                                             ToolTip="Region eraser · erase only the touched part of ink" Tag="RegionEraser" Click="Tool_Click" />
@@ -984,7 +984,6 @@
                                            PreviewMouseRightButtonUp="Board_PreviewMouseRightButtonUp"
                                            PreviewMouseWheel="Board_PreviewMouseWheel"
                                            PreviewStylusDown="Board_PreviewStylusDown"
-                                           PreviewStylusMove="Board_PreviewStylusMove"
                                            PreviewStylusUp="Board_PreviewStylusUp"
                                            PreviewStylusButtonDown="Board_PreviewStylusButtonDown"
                                            PreviewStylusButtonUp="Board_PreviewStylusButtonUp" />

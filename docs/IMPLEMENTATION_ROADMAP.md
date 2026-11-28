@@ -21,7 +21,7 @@ check. A visible menu item or a partially working interaction remains `Partial`.
 | 8. Architecture and performance | Complete | Delta undo, migrations, dependency-aware recomputation, revision-safe persistence and page virtualization pass regression gates |
 | 9. Professional UI and UX | Complete | Responsive themed shell, contextual object editing, persistent UI/input settings, accessible keyboard flow, HiDPI handling and hybrid pen/touch input pass build and regression checks |
 | 10. QA and distribution | Repository complete; external signing gate | UI/recovery/performance, installer, checksum, SBOM and secure-updater gates pass; trusted signing still requires protected release credentials |
-| 11. Unified graph and mathematical objects | Planned | The completed 2D Graph workflow and geometry share a consistent selectable, editable dependency model |
+| 11. Unified graph and mathematical objects | Planned | The 2D Graph workflow and geometry share a dependency model, with independent drawing workspaces and point labels |
 | 11.1. Advanced geometry and geometry completion | Planned | Advanced 2D constructions, conics, loci, inversion and ambiguous selections are dependable, editable and dependency-aware |
 | 12. Projects and note library | Planned | Projects reliably contain and organize notes, with searchable management, migration, persistence and recovery coverage |
 | 13. Localization | Planned | The complete UI is localizable, Vietnamese is the default and switching languages is reliable and persistent |
@@ -500,6 +500,12 @@ results and geometry objects before either area receives more isolated features.
 - Unify graph functions, calculated points/curves/lines and 2D geometry behind one construction
   model, allowing geometry tools to target plotted functions without conversion. Every object has
   a stable ID, definition, dependencies, visibility, style, selection, undo/redo and persistence.
+- Insert and reopen independent geometry workspaces on a notebook page using the same workflow as
+  graph cards. Each drawing workspace has its own points, figures and automatic label sequence.
+  Two workspaces on the same page can each contain points `A`, `B` and `C`. Name lookups, selection
+  and construction dependencies use the active workspace. Geometry and graph objects can interact
+  when they share a workspace. Preserve the labels, placement and dependencies of existing
+  drawings on notebook pages when opening older notes.
 - Replace the temporary Clear results behaviour with object-level selection, visibility, deletion
   and dependency-aware updates so calculated results behave consistently with geometry.
 - Complete tangent and normal lines at a selected graph point or x-value, domain/range analysis
@@ -528,7 +534,9 @@ results and geometry objects before either area receives more isolated features.
 
 Phase 11 exit condition: the 2D Graph workflow is complete on the unified construction model;
 functions and calculated outputs interoperate with geometry, remain editable and dependency-aware,
-and survive undo, restart and export. Statistics is explicitly outside this phase.
+and survive undo, restart and export. On one page, a user can create two geometry workspaces with
+the same point labels, edit either drawing independently, and reopen both with their labels and
+dependencies intact. Statistics is explicitly outside this phase.
 
 ## Phase 11.1 planned delivery — advanced geometry and geometry completion
 

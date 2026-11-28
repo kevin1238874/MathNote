@@ -667,10 +667,14 @@ public interface IMathEntity
 ### 4.6 Unified Entity Ownership, Serialization Và Migration Gate
 
 - Mọi entity có `PageId`, optional `WorkspaceId`, stable type discriminator, entity schema version, style, placement, visibility, lock và revision.
+- Mỗi vùng vẽ hình học chèn vào trang có `WorkspaceId` riêng và có thể mở lại để chỉnh sửa như một vùng đồ thị. Mỗi điểm và hình mới thuộc vùng đang mở. Bộ sinh nhãn, kiểm tra trùng tên, tra cứu theo tên và thao tác chọn đều giới hạn trong vùng đó. Hai vùng trên cùng trang có thể cùng dùng `A`, `B`, `C`.
+- Các phép dựng giữ tham chiếu bằng ID ổn định trong cùng vùng. Đồ thị và hình học dùng chung mô hình nên có thể tham gia cùng phép dựng khi ở trong cùng workspace.
 - `ParameterEntity` và `AnalysisEntity` thuộc workspace rõ ràng; shared parameter phải là loại entity riêng có explicit references.
 - Delete workspace mặc định hiển thị dependent count và xóa composite; không để orphan curve/analysis.
 - Migration tạo ID map, remap toàn bộ dependency, kiểm tra dangling/cycle rồi mới commit. Unknown entity giữ raw payload + original discriminator/schema.
+- Khi mở ghi chú cũ có hình vẽ trực tiếp trên giấy, giữ nhãn, vị trí hiển thị và các liên kết phụ thuộc của hình đã lưu.
 - Fixture bắt buộc: nhiều expressions, chained transform, sliders, intersection, derivative/integral, value/variation tables, undo, save/reopen và export.
+- Kiểm thử hai vùng trên cùng trang đều có `A`, `B`, `C`. Kéo điểm hoặc hoàn tác trong một vùng chỉ tác động lên hình và các đối tượng phụ thuộc của vùng đó. Lưu và mở lại vẫn giữ cả hai bộ nhãn và liên kết.
 - Heavy sampling/analysis chạy background với cancellation/revision; visual chỉ nhận immutable primitives trên UI thread.
 
 **Phase 11 exit gate:** toàn bộ workflow graph 2D hoạt động trên unified object model, tương tác được với geometry, linked output cập nhật đúng, undo/save/reopen/export không mất dependency và Statistics vẫn nằm ngoài phase này.
@@ -1593,6 +1597,7 @@ Trong `src/MathNote.Domain` và `src/MathNote.Math` theo Mục 4 trong `docs/ARC
 1. Triển khai kiến trúc `IMathEntity`:
    - Sử dụng kiểu thuần domain `BoundsD(double X, double Y, double Width, double Height)`, không tham chiếu System.Windows.Rect.
    - Bảng di trú GraphWidget: Phân tách đầy đủ thành GraphWorkspaceEntity, CurveEntity, ParameterEntity, AnalysisEntity để bảo toàn mọi expressions, sliders và analysis.
+   - Triển khai vùng vẽ hình học theo mục 4.6, với `WorkspaceId` riêng và nhãn điểm độc lập theo vùng.
 
 2. Triển khai `MultiStrategyIntersectionSolver.cs`:
    - Đảm bảo tính toán sai số chuẩn thứ nguyên world units/DIP (rootXTolerance, residualYTolerance, slopeTolerance, screenHitTolerance), bất biến khi chỉ đổi DPI.

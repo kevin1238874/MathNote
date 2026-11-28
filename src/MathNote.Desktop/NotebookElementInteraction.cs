@@ -41,18 +41,8 @@ public partial class MainWindow
             if (!_embeddedAssets.TryGetValue(widget.AssetKey, out var bytes)) continue;
             var bitmap = DecodeBitmap(bytes);
             if (bitmap is null) continue;
-            var imageBrush = new ImageBrush(bitmap)
-            {
-                Stretch = Stretch.Fill,
-                ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
-                Viewbox = new Rect(
-                    widget.CropLeft,
-                    widget.CropTop,
-                    System.Math.Max(0.01, 1 - widget.CropLeft - widget.CropRight),
-                    System.Math.Max(0.01, 1 - widget.CropTop - widget.CropBottom)),
-                RelativeTransform = new RotateTransform(widget.RotationDegrees, 0.5, 0.5)
-            };
-            AddCanvasChild(new Border
+            var imageBrush = CreateImageBrush(bitmap, widget);
+            var imageVisual = new Border
             {
                 Width = widget.Width, Height = widget.Height,
                 Background = Brushes.White,
@@ -63,7 +53,9 @@ public partial class MainWindow
                 ClipToBounds = true,
                 IsHitTestVisible = false,
                 Child = new Border { Background = imageBrush, IsHitTestVisible = false }
-            }, widget.X, widget.Y);
+            };
+            AddCanvasChild(imageVisual, widget.X, widget.Y);
+            if (_selectedImageWidgetId == widget.Id) Panel.SetZIndex(imageVisual, 100);
             if (_selectedImageWidgetId == widget.Id && !widget.IsLocked)
                 RenderImageResizeHandles(widget);
         }
@@ -191,13 +183,44 @@ public partial class MainWindow
         catch { return null; }
     }
 
+    private static ImageBrush CreateImageBrush(BitmapSource bitmap, ImageWidget widget)
+    {
+        BitmapSource displayedBitmap = bitmap;
+        if (widget.RotationDegrees % 360 != 0)
+        {
+            // Rotate the source before choosing a crop rectangle. Rotating an
+            // ImageBrush after Stretch.Fill scales a 90° image into the old
+            // viewport and visibly squashes it when an edge is dragged.
+            var rotated = new TransformedBitmap(bitmap, new RotateTransform(widget.RotationDegrees));
+            rotated.Freeze();
+            displayedBitmap = rotated;
+        }
+        ImageCropMargins crop = ImageCropGeometry.DisplayCrop(widget);
+        return new ImageBrush(displayedBitmap)
+        {
+            Stretch = Stretch.Fill,
+            ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+            Viewbox = new Rect(
+                crop.Left, crop.Top,
+                System.Math.Max(0.01, 1 - crop.Left - crop.Right),
+                System.Math.Max(0.01, 1 - crop.Top - crop.Bottom))
+        };
+    }
+
     private TextWidget? HitTextWidget(Point point) => _document?.TextWidgets.Where(value =>
             value.IsVisible || _tool == ToolMode.ShowHideObject).Reverse()
         .FirstOrDefault(value => Contains(value.X, value.Y, value.Width, value.Height, point));
 
-    private ImageWidget? HitImageWidget(Point point) => _document?.ImageWidgets.Where(value =>
-            value.IsVisible || _tool == ToolMode.ShowHideObject).Reverse()
-        .FirstOrDefault(value => Contains(value.X, value.Y, value.Width, value.Height, point));
+    private ImageWidget? HitImageWidget(Point point)
+    {
+        if (_document is null) return null;
+        var selected = _document.ImageWidgets.FirstOrDefault(value => value.Id == _selectedImageWidgetId);
+        if (selected is not null && (selected.IsVisible || _tool == ToolMode.ShowHideObject) &&
+            Contains(selected.X, selected.Y, selected.Width, selected.Height, point))
+            return selected;
+        return _document.ImageWidgets.Where(value => value.IsVisible || _tool == ToolMode.ShowHideObject)
+            .Reverse().FirstOrDefault(value => Contains(value.X, value.Y, value.Width, value.Height, point));
+    }
 
     private static bool NearResizeHandle(double x, double y, double width, double height, Point point) =>
         System.Math.Abs(point.X - (x + width)) <= 14 && System.Math.Abs(point.Y - (y + height)) <= 14;
@@ -267,8 +290,9 @@ public partial class MainWindow
             _imageResizeHandle = imageHandle;
             _elementStartX = image.X; _elementStartY = image.Y;
             _elementStartWidth = image.Width; _elementStartHeight = image.Height;
-            _elementStartCropLeft = image.CropLeft; _elementStartCropTop = image.CropTop;
-            _elementStartCropRight = image.CropRight; _elementStartCropBottom = image.CropBottom;
+            ImageCropMargins displayCrop = ImageCropGeometry.DisplayCrop(image);
+            _elementStartCropLeft = displayCrop.Left; _elementStartCropTop = displayCrop.Top;
+            _elementStartCropRight = displayCrop.Right; _elementStartCropBottom = displayCrop.Bottom;
             _notebookElementDrag = image.IsLocked ? NotebookElementDrag.None :
                 imageHandle != ImageResizeHandle.None
                     ? NotebookElementDrag.ResizeImage : NotebookElementDrag.MoveImage;
@@ -391,8 +415,10 @@ public partial class MainWindow
                 double edgeDelta = System.Math.Clamp(delta.X, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
                 image.X = _elementStartX + edgeDelta;
                 image.Width = _elementStartWidth - edgeDelta;
-                image.CropLeft = System.Math.Clamp(_elementStartCropLeft + edgeDelta / fullImageWidth,
-                    0, 1 - _elementStartCropRight - minimumVisibleFraction);
+                ImageCropGeometry.SetDisplayCrop(image, new ImageCropMargins(
+                    System.Math.Clamp(_elementStartCropLeft + edgeDelta / fullImageWidth,
+                        0, 1 - _elementStartCropRight - minimumVisibleFraction),
+                    _elementStartCropTop, _elementStartCropRight, _elementStartCropBottom));
                 return;
             }
             case ImageResizeHandle.Right:
@@ -404,8 +430,11 @@ public partial class MainWindow
                 double edgeDelta = System.Math.Clamp(delta.X, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
                 image.X = _elementStartX;
                 image.Width = _elementStartWidth + edgeDelta;
-                image.CropRight = System.Math.Clamp(_elementStartCropRight - edgeDelta / fullImageWidth,
-                    0, 1 - _elementStartCropLeft - minimumVisibleFraction);
+                ImageCropGeometry.SetDisplayCrop(image, new ImageCropMargins(
+                    _elementStartCropLeft, _elementStartCropTop,
+                    System.Math.Clamp(_elementStartCropRight - edgeDelta / fullImageWidth,
+                        0, 1 - _elementStartCropLeft - minimumVisibleFraction),
+                    _elementStartCropBottom));
                 return;
             }
             case ImageResizeHandle.Top:
@@ -416,8 +445,11 @@ public partial class MainWindow
                 double edgeDelta = System.Math.Clamp(delta.Y, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
                 image.Y = _elementStartY + edgeDelta;
                 image.Height = _elementStartHeight - edgeDelta;
-                image.CropTop = System.Math.Clamp(_elementStartCropTop + edgeDelta / fullImageHeight,
-                    0, 1 - _elementStartCropBottom - minimumVisibleFraction);
+                ImageCropGeometry.SetDisplayCrop(image, new ImageCropMargins(
+                    _elementStartCropLeft,
+                    System.Math.Clamp(_elementStartCropTop + edgeDelta / fullImageHeight,
+                        0, 1 - _elementStartCropBottom - minimumVisibleFraction),
+                    _elementStartCropRight, _elementStartCropBottom));
                 return;
             }
             case ImageResizeHandle.Bottom:
@@ -429,8 +461,10 @@ public partial class MainWindow
                 double edgeDelta = System.Math.Clamp(delta.Y, minimumDelta, System.Math.Max(minimumDelta, maximumDelta));
                 image.Y = _elementStartY;
                 image.Height = _elementStartHeight + edgeDelta;
-                image.CropBottom = System.Math.Clamp(_elementStartCropBottom - edgeDelta / fullImageHeight,
-                    0, 1 - _elementStartCropTop - minimumVisibleFraction);
+                ImageCropGeometry.SetDisplayCrop(image, new ImageCropMargins(
+                    _elementStartCropLeft, _elementStartCropTop, _elementStartCropRight,
+                    System.Math.Clamp(_elementStartCropBottom - edgeDelta / fullImageHeight,
+                        0, 1 - _elementStartCropTop - minimumVisibleFraction)));
                 return;
             }
         }

@@ -205,7 +205,7 @@ public partial class MainWindow
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel); buttons.Children.Add(import);
-        var content = new StackPanel { Margin = new Thickness(24) };
+        var content = new StackPanel { Margin = new Thickness(24, 24, 24, 8) };
         content.Children.Add(new TextBlock
         {
             Text = creatingNotebook
@@ -240,9 +240,28 @@ public partial class MainWindow
         }
         content.Children.Add(new TextBlock { Text = "Rendering quality", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) });
         content.Children.Add(quality); content.Children.Add(error);
-        var buttonHost = new Border { Child = buttons, Margin = new Thickness(0, 20, 0, 0) };
-        content.Children.Add(buttonHost);
-        dialog.Content = content;
+
+        // The form may grow beyond the window at higher display scaling or when
+        // validation text wraps. Keep the actions outside the scrolling content.
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var formScroll = new ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        layout.Children.Add(formScroll);
+        var buttonHost = new Border
+        {
+            Child = buttons,
+            Padding = new Thickness(24, 12, 24, 20),
+            Background = UiBrush("AppBackgroundBrush")
+        };
+        Grid.SetRow(buttonHost, 1);
+        layout.Children.Add(buttonHost);
+        dialog.Content = layout;
         return dialog.ShowDialog() == true ? result : null;
     }
 

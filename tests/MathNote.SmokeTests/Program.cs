@@ -317,6 +317,61 @@ Equal(100, quarterTurnImage.Y);
 Equal(90, quarterTurnImage.RotationDegrees);
 Equal(300, quarterTurnImage.X + quarterTurnImage.Width / 2);
 Equal(300, quarterTurnImage.Y + quarterTurnImage.Height / 2);
+var croppedQuarterTurn = new ImageWidget
+{
+    Width = 400, Height = 200,
+    CropLeft = .1, CropTop = .2, CropRight = .3, CropBottom = .05
+};
+rotateImageQuarterTurn.Invoke(null, [croppedQuarterTurn]);
+ImageCropMargins displayedCrop = ImageCropGeometry.DisplayCrop(croppedQuarterTurn);
+Equal(.05, displayedCrop.Left);
+Equal(.1, displayedCrop.Top);
+Equal(.2, displayedCrop.Right);
+Equal(.3, displayedCrop.Bottom);
+// Pulling the displayed left edge must crop the source bottom after a 90° turn.
+ImageCropGeometry.SetDisplayCrop(croppedQuarterTurn, displayedCrop with { Left = .15 });
+Equal(.15, croppedQuarterTurn.CropBottom);
+Equal(.1, croppedQuarterTurn.CropLeft);
+Equal(.2, croppedQuarterTurn.CropTop);
+Equal(.3, croppedQuarterTurn.CropRight);
+for (int turn = 0; turn < 3; turn++) rotateImageQuarterTurn.Invoke(null, [croppedQuarterTurn]);
+displayedCrop = ImageCropGeometry.DisplayCrop(croppedQuarterTurn);
+Equal(0, croppedQuarterTurn.RotationDegrees);
+Equal(.1, displayedCrop.Left);
+Equal(.2, displayedCrop.Top);
+Equal(.3, displayedCrop.Right);
+Equal(.15, displayedCrop.Bottom);
+Exception? rotatedCropRenderFailure = null;
+var rotatedCropRenderThread = new Thread(() =>
+{
+    try
+    {
+        var pixels = new byte[4 * 2 * 4];
+        var bitmap = BitmapSource.Create(4, 2, 96, 96,
+            System.Windows.Media.PixelFormats.Bgra32, null, pixels, 4 * 4);
+        bitmap.Freeze();
+        var visualBrush = typeof(MainWindow).GetMethod(
+            "CreateImageBrush", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new Exception("Rotated image brush builder is unavailable.");
+        croppedQuarterTurn.RotationDegrees = 90;
+        var brush = (System.Windows.Media.ImageBrush)visualBrush.Invoke(null,
+            [bitmap, croppedQuarterTurn])!;
+        var source = (BitmapSource)brush.ImageSource;
+        Equal(2, source.PixelWidth);
+        Equal(4, source.PixelHeight);
+        Equal(.15, brush.Viewbox.X);
+        Equal(.1, brush.Viewbox.Y);
+        Equal(.65, brush.Viewbox.Width);
+        Equal(.6, brush.Viewbox.Height);
+    }
+    catch (Exception error) { rotatedCropRenderFailure = error; }
+});
+rotatedCropRenderThread.SetApartmentState(ApartmentState.STA);
+rotatedCropRenderThread.Start();
+rotatedCropRenderThread.Join();
+if (rotatedCropRenderFailure is not null)
+    throw new Exception("Rotated image brush must crop in displayed orientation.", rotatedCropRenderFailure);
+croppedQuarterTurn.RotationDegrees = 0;
 
 MethodInfo clampPastePosition = typeof(MainWindow).GetMethod(
     "ClampPastedObjectPosition", BindingFlags.Static | BindingFlags.NonPublic)
@@ -1669,6 +1724,39 @@ var resolvedTangent = GeometryEngine.Resolve(advanced, tangentPoint.Id);
 double radiusDx = resolvedTangent.X, radiusDy = resolvedTangent.Y;
 double tangentDx = externalPoint.X - resolvedTangent.X, tangentDy = externalPoint.Y - resolvedTangent.Y;
 Equal(0, radiusDx * tangentDx + radiusDy * tangentDy);
+var tangentConstruction = advancedConstruction.AddExternalTangents(
+    externalPoint.Id, circleCenter.Id, circleRadius.Id);
+if (tangentConstruction.Count != 2 || tangentConstruction.Any(pair =>
+        !pair.Contact.IsVisible || !pair.Contact.ShowLabel ||
+        pair.Contact.Kind != GeometryPointKind.TangentPoint ||
+        pair.Line.PointIds.Count != 2 || pair.Line.PointIds[1] != pair.Contact.Id))
+    throw new Exception("External tangents must expose both named contact points.");
+foreach (var (contact, line) in tangentConstruction)
+{
+    var position = GeometryEngine.Resolve(advanced, contact.Id);
+    Equal(5, System.Math.Sqrt(position.X * position.X + position.Y * position.Y));
+    contact.IsVisible = false;
+    if (!advanced.Geometry.Contains(line))
+        throw new Exception("Hiding a tangent contact must preserve its tangent line.");
+    contact.IsVisible = true;
+}
+externalPoint.X = 14;
+if (System.Math.Abs(GeometryEngine.Resolve(advanced, tangentConstruction[0].Contact.Id).X -
+                    tangentConstruction[0].Contact.X) < .01)
+    throw new Exception("The tangent contact must stay dependent on the moving source.");
+externalPoint.X = 13;
+int tangentPointCount = advanced.Points.Count;
+int tangentLineCount = advanced.Geometry.Count;
+externalPoint.X = 2;
+try
+{
+    advancedConstruction.AddExternalTangents(externalPoint.Id, circleCenter.Id, circleRadius.Id);
+    throw new Exception("An interior point must not produce real tangents.");
+}
+catch (InvalidDataException) { }
+Equal(tangentPointCount, advanced.Points.Count);
+Equal(tangentLineCount, advanced.Geometry.Count);
+externalPoint.X = 13;
 var pointOnTangentCircle = new GeometryPoint
 {
     Label = GeometryEngine.NextLabel(advanced), Kind = GeometryPointKind.PointOnCircle,

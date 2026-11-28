@@ -265,10 +265,6 @@ public partial class MainWindow : Window
         Board.NativePressureChanged += (_, _) => QueuePdfContrastRefresh();
         Board.PreviewMouseMove += (_, _) => QueuePdfContrastRefresh();
         Board.PreviewStylusMove += (_, _) => QueuePdfContrastRefresh();
-        Board.NativeEraserInput += (_, args) =>
-        {
-            if (!args.InkWasErased) EraseGeometryAt(args.Position);
-        };
         Board.SelectionMoving += (_, _) => CaptureInkSelectionBeforeEdit();
         Board.SelectionMoved += (_, _) => FinishInkSelectionEdit();
         Board.SelectionResized += (_, _) => FinishInkSelectionEdit();
@@ -1720,9 +1716,9 @@ public partial class MainWindow : Window
             ToolMode.Move => ("Select", "Click or drag an object. Ctrl/Shift-click builds a group; right-drag empty paper to box-select; right-click an object for actions."),
             ToolMode.Delete => ("Delete", "Click a point or object to remove it and dependent objects."),
             ToolMode.ViewDelete => ("Delete", "Click a point or object to remove it and dependent objects."),
-            ToolMode.Pen => ("Pen", "Left-drag to write. Hold the right mouse button to erase complete strokes or geometry."),
+            ToolMode.Pen => ("Pen", "Left-drag to write. Hold the right mouse button to erase complete ink strokes."),
             ToolMode.Highlighter => ("Highlighter", "Left-drag to highlight. Hold the right mouse button to erase."),
-            ToolMode.Eraser => ("Eraser", "Touch a continuous ink stroke to remove the whole stroke, or drag across geometry to delete objects."),
+            ToolMode.Eraser => ("Eraser", "Touch a continuous ink stroke to remove it. Geometry and images stay unchanged."),
             ToolMode.RegionEraser => ("Region eraser", "Drag across handwriting to remove only the touched area. Geometry stays unchanged."),
             ToolMode.InkSelect => ("Select ink", "Drag a selection around handwritten strokes."),
             ToolMode.Point => ("Point", "Click empty paper for a free point, an object for a constrained point, or a crossing for an intersection."),

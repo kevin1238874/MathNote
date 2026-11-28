@@ -242,6 +242,13 @@ public partial class MainWindow
                Enumerable.Range(first, last - first + 1).Any(_incrementalRenderPages.Contains);
     }
 
+    // Pre-existing tangent contacts were persisted with default X/Y even though
+    // their actual position is derived from parents. Resolve only this point
+    // kind here so old notebooks can reveal them without resolving every point
+    // in a large virtualized notebook on each render.
+    private double MaterializedPointY(GeometryPoint point) =>
+        point.Kind == GeometryPointKind.TangentPoint ? PositionOf(point).Y : point.Y;
+
     private bool IsMaterialized(GeometryItem item)
     {
         if (_document is null) return false;
@@ -403,9 +410,9 @@ public partial class MainWindow
             _renderingPageIndex = PageIndexForY(ItemPoints(item).FirstOrDefault().Y);
             RenderTrace(item.Trace, item.Color);
         }
-        foreach (var point in _document.Points.Where(point => point.ShowTrace && point.Trace.Count > 1 && IsMaterialized(point.Y)))
+        foreach (var point in _document.Points.Where(point => point.ShowTrace && point.Trace.Count > 1 && IsMaterialized(MaterializedPointY(point))))
         {
-            _renderingPageIndex = PageIndexForY(point.Y);
+            _renderingPageIndex = PageIndexForY(MaterializedPointY(point));
             RenderTrace(point.Trace, point.Color);
         }
         foreach (var item in _document.Geometry.Where(item => IsMaterialized(item) &&
@@ -414,7 +421,11 @@ public partial class MainWindow
             GeometryPoint? anchor = (item.PointIds ?? []).Select(id =>
                 _document.Points.FirstOrDefault(point => point.Id == id)).FirstOrDefault(point => point is not null);
             _renderingPageIndex = PageIndexForY(anchor?.Y ?? System.Math.Min(item.Y1, item.Y2));
+            int firstVisual = ObjectLayer.Children.Count;
             RenderFigure(item, !item.IsVisible);
+            if (IsItemSelected(item.Id))
+                for (int index = firstVisual; index < ObjectLayer.Children.Count; index++)
+                    Panel.SetZIndex(ObjectLayer.Children[index], 100);
         }
         _renderingPageIndex = null;
 
@@ -431,12 +442,13 @@ public partial class MainWindow
             }, 0, 0);
         }
 
-        foreach (var point in _document.Points.Where(point => IsMaterialized(point.Y)))
+        foreach (var point in _document.Points.Where(point => IsMaterialized(MaterializedPointY(point))))
         {
             bool ghosted = !point.IsVisible;
             if (ghosted && (!revealHiddenObjects || IsInternalHelper(point))) continue;
             Point pos = PositionOf(point);
             bool selected = IsPointSelected(point.Id) || _pendingPoints.Contains(point.Id);
+            int firstVisual = ObjectLayer.Children.Count;
             if (selected)
             {
                 double haloSize = point.Size + 9;
@@ -468,6 +480,9 @@ public partial class MainWindow
                 Padding = new Thickness(2, 0, 2, 0),
                 IsHitTestVisible = false
             }, pos.X + point.LabelOffsetX, pos.Y + point.LabelOffsetY);
+            if (selected)
+                for (int index = firstVisual; index < ObjectLayer.Children.Count; index++)
+                    Panel.SetZIndex(ObjectLayer.Children[index], 200);
         }
         RenderNotebookElements();
         AddObjectContrastImages();
@@ -1599,7 +1614,9 @@ public partial class MainWindow
         if (_document is null) return null;
         GeometryItem? filledPolygon = null;
         foreach (var item in _document.Geometry.AsEnumerable().Reverse().Where(item =>
-                     item.IsVisible || _tool == ToolMode.ShowHideObject).OrderBy(ItemHitPriority))
+                     item.IsVisible || _tool == ToolMode.ShowHideObject)
+                 .OrderBy(item => _tool == ToolMode.Move && IsItemSelected(item.Id)
+                     ? -1 : ItemHitPriority(item)))
         {
             if (item.Kind == GeometryKind.Function)
             {
@@ -2269,24 +2286,8 @@ public partial class MainWindow
                 }
                 else
                 {
-                    for (int branch = 0; branch < 2; branch++)
-                    {
-                        var tangent = new GeometryPoint
-                        {
-                            Label = NextPointLabel(), Kind = GeometryPointKind.TangentPoint,
-                            Parents = [sourceId, centerId, radiusId], Parameter1 = branch,
-                            IsVisible = false, ShowLabel = false,
-                            Color = GeometryConstructionService.DependentPointColor
-                        };
-                        _document.Points.Add(tangent);
-                        var tangentLine = new GeometryItem
-                        {
-                            Kind = GeometryKind.Line, PointIds = [sourceId, tangent.Id],
-                            Name = NextObjectName(GeometryKind.Line), Color = DefaultGeometryColor,
-                            FillColor = DefaultGeometryColor
-                        };
-                        _document.Geometry.Add(tangentLine);
-                    }
+                    new GeometryConstructionService(_document)
+                        .AddExternalTangents(sourceId, centerId, radiusId);
                 }
             }
             else
@@ -3461,7 +3462,8 @@ public partial class MainWindow
         var location = e.GetPosition(Board);
         if (_tool == ToolMode.Eraser)
         {
-            EraseGeometryAt(location);
+            // WPF's EraseByStroke mode handles ink. Geometry and notebook
+            // objects are removed only through explicit Delete actions.
             return;
         }
         if (_tool == ToolMode.RegionEraser)
@@ -3721,7 +3723,7 @@ public partial class MainWindow
         {
             if (e.RightButton == MouseButtonState.Pressed)
             {
-                EraseInkAndGeometryAt(e.GetPosition(Board));
+                EraseInkAt(e.GetPosition(Board));
                 e.Handled = true;
             }
             return;
@@ -3777,7 +3779,6 @@ public partial class MainWindow
         }
         if (_tool == ToolMode.Eraser)
         {
-            EraseGeometryAt(e.GetPosition(Board));
             return;
         }
         if (!_dragSelection && _dragPointId is null && _dragItemId is null) return;
@@ -3978,7 +3979,7 @@ public partial class MainWindow
             Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
             Board.Cursor = Cursors.Cross;
             Board.CaptureMouse();
-            EraseInkAndGeometryAt(location);
+            EraseInkAt(location);
             e.Handled = true;
             return;
         }
@@ -4019,8 +4020,6 @@ public partial class MainWindow
             _pendingInkAdded.Clear();
             _pendingInkRemoved.Clear();
         }
-        if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
-            EraseGeometryAt(e.GetPosition(Board));
     }
 
     private void Board_PreviewStylusUp(object sender, StylusEventArgs e)
@@ -4032,18 +4031,11 @@ public partial class MainWindow
         }
     }
 
-    private void Board_PreviewStylusMove(object sender, StylusEventArgs e)
-    {
-        if (e.StylusDevice.Inverted || _stylusEraseButtonDown)
-            EraseGeometryAt(e.GetPosition(Board));
-    }
-
     private void Board_PreviewStylusButtonDown(object sender, StylusButtonEventArgs e)
     {
         if (_tool is not (ToolMode.Pen or ToolMode.Highlighter) || !IsEraserStylusButton(e)) return;
         _stylusEraseButtonDown = true;
         Board.EditingMode = InkCanvasEditingMode.EraseByStroke;
-        EraseGeometryAt(e.GetPosition(Board));
     }
 
     private void Board_PreviewStylusButtonUp(object sender, StylusButtonEventArgs e)
@@ -4084,29 +4076,11 @@ public partial class MainWindow
             _tool is ToolMode.Eraser or ToolMode.RegionEraser ? Cursors.Cross : Cursors.Arrow;
     }
 
-    private void EraseGeometryAt(Point location)
-    {
-        if (_document is null) return;
-        if (EraseNotebookElementAt(location)) return;
-        var point = HitPoint(location);
-        if (point is not null)
-        {
-            RemovePointWithDependents(point.Id);
-            return;
-        }
-        var item = HitItem(location);
-        if (item is not null) RemoveItem(item.Id);
-    }
-
-    private void EraseInkAndGeometryAt(Point location)
+    private void EraseInkAt(Point location)
     {
         var strokes = Board.Strokes.HitTest(location, 12);
         if (strokes.Count > 0)
-        {
             Board.Strokes.Remove(strokes);
-            return;
-        }
-        EraseGeometryAt(location);
     }
 
     private void RemoveItem(Guid id)

@@ -23,12 +23,6 @@ public sealed class NativePenPressureEventArgs(
     public bool EndsStroke { get; } = endsStroke;
 }
 
-public sealed class NativePenEraserEventArgs(Point position, bool inkWasErased) : EventArgs
-{
-    public Point Position { get; } = position;
-    public bool InkWasErased { get; } = inkWasErased;
-}
-
 /// <summary>
 /// Uses native WM_POINTER pen packets before mouse promotion, avoiding both lost
 /// pressure in WPF's legacy stack and duplicate-property crashes in its optional
@@ -61,7 +55,6 @@ public sealed class PressureAwareInkCanvas : InkCanvas
     private readonly HashSet<int> _suppressedPalmDevices = [];
 
     public event EventHandler<NativePenPressureEventArgs>? NativePressureChanged;
-    public event EventHandler<NativePenEraserEventArgs>? NativeEraserInput;
 
     public bool IsWintabPressureAvailable => _wintab is not null;
     public int WintabPressureLevels => _wintab?.PressureLevels ?? 0;
@@ -671,9 +664,7 @@ public sealed class PressureAwareInkCanvas : InkCanvas
         {
             Point location = ToCanvasPoint(sample);
             StrokeCollection hits = Strokes.HitTest(location, 12);
-            bool erased = hits.Count > 0;
-            if (erased) Strokes.Remove(hits);
-            NativeEraserInput?.Invoke(this, new NativePenEraserEventArgs(location, erased));
+            if (hits.Count > 0) Strokes.Remove(hits);
         }
     }
 

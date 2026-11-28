@@ -204,6 +204,51 @@ public sealed class GeometryConstructionService
         return point;
     }
 
+    /// <summary>Creates both visible contact points and their tangent lines from an external point.</summary>
+    public IReadOnlyList<(GeometryPoint Contact, GeometryItem Line)> AddExternalTangents(
+        Guid sourceId, Guid centerId, Guid radiusId)
+    {
+        EnsurePointsExist([sourceId, centerId, radiusId]);
+        var source = GeometryEngine.Resolve(_document, sourceId);
+        var center = GeometryEngine.Resolve(_document, centerId);
+        var radius = GeometryEngine.Resolve(_document, radiusId);
+        double distanceSquared = SquaredDistance(source, center);
+        double radiusSquared = SquaredDistance(radius, center);
+        if (radiusSquared < 0.000001 || distanceSquared <= radiusSquared + 0.000001)
+            throw new InvalidDataException("Two tangent lines need a non-degenerate circle and an external point.");
+
+        var added = new List<(GeometryPoint Contact, GeometryItem Line)>();
+        var addedPoints = new List<GeometryPoint>();
+        var addedLines = new List<GeometryItem>();
+        try
+        {
+            for (int branch = 0; branch < 2; branch++)
+            {
+                var contact = new GeometryPoint
+                {
+                    Label = GeometryEngine.NextLabel(_document),
+                    Kind = GeometryPointKind.TangentPoint,
+                    Parents = [sourceId, centerId, radiusId], Parameter1 = branch,
+                    IsVisible = true, ShowLabel = true,
+                    Color = DependentPointColor
+                };
+                _document.Points.Add(contact);
+                addedPoints.Add(contact);
+                SetResolvedPosition(contact);
+                GeometryItem line = AddFigure(GeometryKind.Line, [sourceId, contact.Id]);
+                addedLines.Add(line);
+                added.Add((contact, line));
+            }
+            return added;
+        }
+        catch
+        {
+            foreach (var line in addedLines) _document.Geometry.Remove(line);
+            foreach (var contact in addedPoints) _document.Points.Remove(contact);
+            throw;
+        }
+    }
+
     public GeometryPoint AddCentroid(IEnumerable<Guid> vertices)
     {
         var ids = vertices?.ToList() ?? throw new ArgumentNullException(nameof(vertices));
